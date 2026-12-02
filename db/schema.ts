@@ -73,12 +73,19 @@ export const userCredentials = pgTable(
     authTag: bytea("auth_tag").notNull(),
     encryptionVersion: integer("encryption_version").notNull().default(1),
     kmsKeyId: text("kms_key_id").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
   },
   (table) => [
-    index("user_credentials_user_provider_idx").on(table.userId, table.provider),
-  ]
+    index("user_credentials_user_provider_idx").on(
+      table.userId,
+      table.provider,
+    ),
+  ],
 );
 
 export type User = typeof users.$inferSelect;
