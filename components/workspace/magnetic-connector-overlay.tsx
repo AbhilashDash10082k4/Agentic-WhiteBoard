@@ -23,6 +23,7 @@ import {
   createSnappedArrowConnection,
   createCustomDragConnection,
 } from "./connector-binding-helper";
+import { getSingleSelectedElement } from "./selection-helper";
 
 export type { Point, AnchorDirection };
 export { shouldSnap, getShapeBorderAnchors };
@@ -95,15 +96,7 @@ export function MagneticConnectorOverlay({
 
   const liveAppState = excalidrawAPI?.getAppState?.();
   const liveElements = excalidrawAPI?.getSceneElements?.() || [];
-  const selectedIds = Object.keys(
-    liveAppState?.selectedElementIds || {},
-  ).filter((id) => liveAppState?.selectedElementIds[id]);
-  const liveEl =
-    selectedIds.length === 1
-      ? liveElements.find(
-          (el: any) => el.id === selectedIds[0] && !el.isDeleted,
-        )
-      : null;
+  const liveEl = getSingleSelectedElement(liveElements, liveAppState);
 
   const currentElement = liveEl || selectedElement;
   const isDraggingCanvas =

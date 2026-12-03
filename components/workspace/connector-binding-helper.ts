@@ -1,11 +1,11 @@
 /**
  * File: connector-binding-helper.ts
  * Description: Creation and binding of directional shapes, snapped arrows, and free drag connected shapes.
- * Connects to: connector-geometry.ts, magnetic-connector-overlay.tsx, ai-canvas-generator.ts, fractional-index-helper.ts
+ * Connects to: connector-geometry.ts, magnetic-connector-overlay.tsx, ai-canvas-generator.ts, lib/canvas/binding-repair.ts
  */
 
 import { convertToElements } from "./ai-chat/ai-canvas-generator";
-import { repairFractionalIndicesAndBindings } from "./fractional-index-helper";
+import { repairBindings } from "@/lib/canvas/binding-repair";
 import {
   Point,
   AnchorDirection,
@@ -162,7 +162,7 @@ export async function createDirectionalGhostConnection(
   ].filter(Boolean);
 
   return {
-    elements: repairFractionalIndicesAndBindings([
+    elements: repairBindings([
       ...updatedElements,
       ...newElements,
     ]),
@@ -248,7 +248,7 @@ export async function createSnappedArrowConnection(
     return el;
   });
 
-  return repairFractionalIndicesAndBindings([...updatedElements, finalArrow]);
+  return repairBindings([...updatedElements, finalArrow]);
 }
 
 /**
@@ -400,7 +400,7 @@ export async function createCustomDragConnection(
   ].filter(Boolean);
 
   return {
-    elements: repairFractionalIndicesAndBindings([
+    elements: repairBindings([
       ...updatedElements,
       ...newElements,
     ]),

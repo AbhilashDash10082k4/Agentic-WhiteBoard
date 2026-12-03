@@ -1,7 +1,7 @@
 /**
  * File: FloatingToolBar.tsx
  * Description: Floating context toolbar positioned above selected element for styling, text styling options, and layer management.
- * Connects to: Whiteboard.tsx, floating-toolbar-options.tsx, floating-text-options.tsx, text-container-helper.ts, fractional-index-helper.ts
+ * Connects to: Whiteboard.tsx, floating-toolbar-options.tsx, floating-text-options.tsx, text-container-helper.ts, lib/canvas/binding-repair.ts
  */
 
 "use client";
@@ -27,7 +27,7 @@ import { Button } from "@/components/ui/button";
 import { FloatingToolbarOptions } from "./floating-toolbar-options";
 import { FloatingTextOptions } from "./floating-text-options";
 import { ensureShapeTextContainer } from "./text-container-helper";
-import { repairFractionalIndicesAndBindings } from "./fractional-index-helper";
+import { repairBindings } from "@/lib/canvas/binding-repair";
 
 interface FloatingToolBarProps {
   selectedElement: any | null;
@@ -125,7 +125,7 @@ export function FloatingToolBar({
     });
 
     excalidrawAPI.updateScene({
-      elements: repairFractionalIndicesAndBindings(updated),
+      elements: repairBindings(updated),
     });
 
     onStyleChange?.(selectedElement.type, updates);
@@ -148,7 +148,7 @@ export function FloatingToolBar({
         return el;
       });
       excalidrawAPI.updateScene({
-        elements: repairFractionalIndicesAndBindings(updated),
+        elements: repairBindings(updated),
       });
       onStyleChange?.("text", updates);
       return;
@@ -191,7 +191,7 @@ export function FloatingToolBar({
         return el;
       });
       excalidrawAPI.updateScene({
-        elements: repairFractionalIndicesAndBindings(updated),
+        elements: repairBindings(updated),
       });
     }
 
@@ -242,7 +242,7 @@ export function FloatingToolBar({
       newItems = [clonedShape, clonedText];
     }
 
-    const updated = repairFractionalIndicesAndBindings([...all, ...newItems]);
+    const updated = repairBindings([...all, ...newItems]);
     excalidrawAPI.updateScene({
       elements: updated,
       appState: { selectedElementIds: { [newShapeId]: true } },
@@ -267,7 +267,7 @@ export function FloatingToolBar({
     );
     const movedIds = new Set([target.id, ...(bText ? [bText.id] : [])]);
     const rest = all.filter((el: any) => !movedIds.has(el?.id));
-    const updated = repairFractionalIndicesAndBindings([
+    const updated = repairBindings([
       ...rest,
       target,
       ...(bText ? [bText] : []),
@@ -288,7 +288,7 @@ export function FloatingToolBar({
     );
     const movedIds = new Set([target.id, ...(bText ? [bText.id] : [])]);
     const rest = all.filter((el: any) => !movedIds.has(el?.id));
-    const updated = repairFractionalIndicesAndBindings([
+    const updated = repairBindings([
       target,
       ...(bText ? [bText] : []),
       ...rest,

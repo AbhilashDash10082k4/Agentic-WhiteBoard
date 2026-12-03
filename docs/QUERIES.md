@@ -51,3 +51,5 @@
 7. Explain selectedIds and if it is repeatedly used, find a way to remove the redundant code.
 
 8. Explain all the useCallBacks
+
+9. Edit the default hamburger menu of Excalidraw to convert it into current FloatingToolBar and remove redundant code

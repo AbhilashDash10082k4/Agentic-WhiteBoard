@@ -1,8 +1,19 @@
+/**
+ * File: board.service.ts
+ * Description: Business logic layer for board creation, metadata updates, and validated canvas persistence.
+ * Connects to: board.repository.ts, board.controller.ts, lib/canvas/element-validator.ts, lib/canvas/element-normalizer.ts
+ */
+
 import {
   boardRepository,
   BoardRepository,
 } from "@/repositories/board.repository";
 import { type Board, type BoardData } from "@/db";
+import { validateElements } from "@/lib/canvas/element-validator";
+import {
+  sanitizeElements,
+  extractSafeAppState,
+} from "@/lib/canvas/element-normalizer";
 
 export interface CreateBoardDTO {
   email: string;
@@ -69,102 +80,82 @@ export class BoardService {
     return this.repository.findBoardsByUserEmail(email, true);
   }
 
-  // Rename board ensuring user ownership
+  // Rename board atomically checking ownership in one update path
   async renameBoard(
     boardId: string,
     name: string,
     email: string,
   ): Promise<Board> {
-    const existing = await this.repository.findBoardById(boardId);
-    if (!existing) throw new Error("Board not found");
-    if (existing.createdBy && existing.createdBy !== email) {
-      throw new Error("Unauthorized to rename this board");
-    }
     const updated = await this.repository.renameBoard(
       boardId,
       name.trim() || "Untitled",
+      email,
     );
-    if (!updated) throw new Error("Failed to rename board");
-    return updated;
+    if (updated) return updated;
+
+    const existing = await this.repository.findBoardById(boardId);
+    if (!existing) throw new Error("Board not found");
+    throw new Error("Unauthorized to rename this board");
   }
 
-  // Toggle or update starred status
+  // Toggle starred status atomically checking ownership in one update path
   async toggleStar(
     boardId: string,
     isStarred: boolean,
     email: string,
   ): Promise<Board> {
+    const updated = await this.repository.toggleStar(boardId, isStarred, email);
+    if (updated) return updated;
+
     const existing = await this.repository.findBoardById(boardId);
     if (!existing) throw new Error("Board not found");
-    if (existing.createdBy && existing.createdBy !== email) {
-      throw new Error("Unauthorized to modify this board");
-    }
-    const updated = await this.repository.toggleStar(boardId, isStarred);
-    if (!updated) throw new Error("Failed to update star");
-    return updated;
+    throw new Error("Unauthorized to modify this board");
   }
 
-  // Delete board ensuring user ownership
+  // Delete board delegating ownership + deletion to repository without double fetch
   async deleteBoard(boardId: string, email: string): Promise<boolean> {
-    const existing = await this.repository.findBoardById(boardId);
-    if (!existing) throw new Error("Board not found");
-    if (existing.createdBy && existing.createdBy !== email) {
-      throw new Error("Unauthorized to delete this board");
-    }
-    return this.repository.deleteBoard(boardId);
+    return this.repository.deleteBoard(boardId, email);
   }
 
-  // Save or update canvas data (elements, appState, files) ensuring board exists
+  // Save or update canvas data using atomic OCC; create parent board only on first insert
   async saveBoardData(dto: SaveBoardDataDTO): Promise<BoardData> {
     if (!dto.boardId) {
       throw new Error("boardId is required to save canvas data");
     }
 
-    // Ensure board row exists in `boards` to satisfy foreign key constraint
-    let board = await this.getBoardById(dto.boardId);
-    if (!board) {
-      const user = dto.email
-        ? await this.repository.findUserByEmail(dto.email)
-        : null;
-      board = await this.repository.upsertBoard({
-        boardId: dto.boardId,
-        name: "Untitled",
-        userId: user ? user.id : null,
-        createdBy: dto.email || null,
-      });
-    }
+    const safeAppState =
+      dto.appState && typeof dto.appState === "object"
+        ? extractSafeAppState(dto.appState)
+        : dto.appState;
 
-    // Extract safe serializable layout properties from appState
-    let safeAppState: unknown = dto.appState;
-    if (dto.appState && typeof dto.appState === "object") {
-      const raw = dto.appState as Record<string, unknown>;
-      safeAppState = {
-        viewBackgroundColor: raw.viewBackgroundColor,
-        gridSize: raw.gridSize,
-        theme: raw.theme,
-        scrollX: raw.scrollX,
-        scrollY: raw.scrollY,
-        zoom: raw.zoom,
-      };
+    let elementsPayload: unknown = undefined;
+    if (dto.elements !== undefined) {
+      const validation = validateElements(dto.elements);
+      if (!validation.valid) {
+        throw new Error(validation.error || "Invalid elements payload");
+      }
+      elementsPayload = sanitizeElements(validation.elements);
     }
-
-    const cleanElements = Array.isArray(dto.elements)
-      ? dto.elements.filter(Boolean).map((el: any) => ({
-          ...el,
-          groupIds: Array.isArray(el?.groupIds) ? el.groupIds : [],
-          boundElements: Array.isArray(el?.boundElements)
-            ? el.boundElements
-            : [],
-          isDeleted: Boolean(el?.isDeleted),
-        }))
-      : dto.elements;
 
     const result = await this.repository.upsertBoardData({
       projectId: dto.boardId,
-      elements: cleanElements,
+      elements: elementsPayload,
       appState: safeAppState,
       files: dto.files,
       clientVersion: dto.version,
+      ensureParentBoard: async () => {
+        const board = await this.repository.findBoardById(dto.boardId);
+        if (board) return;
+        const user = dto.email
+          ? await this.repository.findUserByEmail(dto.email)
+          : null;
+        await this.repository.upsertBoard({
+          boardId: dto.boardId,
+          name: "Untitled",
+          userId: user ? user.id : null,
+          createdBy: dto.email || null,
+        });
+      },
     });
 
     if (result.conflict) {

@@ -1,14 +1,15 @@
 /**
  * File: Whiteboard.tsx
  * Description: Core whiteboard component integrating dynamic Excalidraw instance, toolbars, overlays, and autosave.
- * Connects to: FloatingToolBar.tsx, magnetic-connector-overlay.tsx, canvas-toolbar.tsx, canvas-bottom-bar.tsx, use-canvas-autosave.ts
+ * Connects to: FloatingToolBar.tsx, magnetic-connector-overlay.tsx, canvas-toolbar.tsx, canvas-bottom-bar.tsx, use-canvas-autosave.ts, lib/canvas/binding-repair.ts
  */
 
 "use client";
 
 import dynamic from "next/dynamic";
-import { Loader2, Check } from "lucide-react";
+import { Loader2, Check, AlertCircle, RefreshCw } from "lucide-react";
 import { useTheme } from "next-themes";
+import { Button } from "@/components/ui/button";
 import { CanvasToolbar } from "@/components/workspace/canvas-toolbar";
 import { CanvasBottomBar } from "@/components/workspace/canvas-bottom-bar";
 import { FloatingToolBar } from "@/components/workspace/FloatingToolBar";
@@ -17,10 +18,14 @@ import { AIChatPopover } from "@/components/workspace/ai-chat/ai-chat-popover";
 import { AIChatSidebar } from "@/components/workspace/ai-chat/ai-chat-sidebar";
 import { ChatMessage } from "@/components/workspace/ai-chat/ai-chat-types";
 import { ensureShapeTextContainer } from "./text-container-helper";
-import { repairFractionalIndicesAndBindings } from "./fractional-index-helper";
+import { repairBindings } from "@/lib/canvas/binding-repair";
 import { useCanvasAutoSave } from "@/hooks/use-canvas-autosave";
 import { useDiagramGenerator } from "../../hooks/use-diagram-generator";
 import { useElementStyleDefaults } from "@/hooks/use-element-style-defaults";
+import {
+  getSingleSelectedElement,
+  getFloatingToolbarPosition,
+} from "./selection-helper";
 import "@excalidraw/excalidraw/index.css";
 import "./whiteboard.css";
 import { useCallback, useEffect, useState } from "react";
@@ -36,7 +41,7 @@ const Excalidraw = dynamic(
     ),
   },
 );
-
+/*This controls which built-in Excalidraw UI actions are available.*/
 const UI_OPTIONS = {
   canvasActions: {
     loadScene: false,
@@ -66,6 +71,9 @@ export function Whiteboard({
     filesRef,
     excalidrawAPIRef,
     scheduleAutoSave,
+    loadError,
+    isLoading,
+    retryLoad,
   } = useCanvasAutoSave(boardId);
 
   const [activeTool, setActiveTool] = useState<string>("selection");
@@ -121,17 +129,10 @@ export function Whiteboard({
       const api = excalidrawAPIRef.current;
       if (!api) return;
       const appState = api.getAppState?.();
-      const selectedIds = Object.keys(
-        appState?.selectedElementIds || {},
-      ).filter((id) => appState.selectedElementIds[id]);
-      if (selectedIds.length === 1) {
-        const elements = api.getSceneElements?.() || [];
-        const shape = elements.find(
-          (el: any) => el.id === selectedIds[0] && !el.isDeleted,
-        );
-        if (shape && ["rectangle", "diamond", "ellipse"].includes(shape.type)) {
-          ensureShapeTextContainer(shape, api);
-        }
+      const elements = api.getSceneElements?.() || [];
+      const shape = getSingleSelectedElement(elements, appState);
+      if (shape && ["rectangle", "diamond", "ellipse"].includes(shape.type)) {
+        ensureShapeTextContainer(shape, api);
       }
     };
     window.addEventListener("dblclick", onDblClick);
@@ -145,7 +146,7 @@ export function Whiteboard({
       try {
         const currentElements = api.getSceneElementsIncludingDeleted?.() || [];
         if (currentElements.length > 0) {
-          const repaired = repairFractionalIndicesAndBindings(currentElements);
+          const repaired = repairBindings(currentElements);
           api.updateScene({ elements: repaired });
         }
       } catch {
@@ -210,77 +211,91 @@ export function Whiteboard({
     setChatMode("sidebar");
   }, []);
 
+  const updateActiveTool = useCallback((appState: any) => {
+    const toolType = appState?.activeTool?.type;
+    if (toolType) {
+      setActiveTool((prev) => (prev === toolType ? prev : toolType));
+    }
+  }, []);
+
+  const updateViewport = useCallback((appState: any) => {
+    const curZoom = appState?.zoom?.value ?? 1;
+    const curScrollX = appState?.scrollX ?? 0;
+    const curScrollY = appState?.scrollY ?? 0;
+    setViewport((prev) =>
+      prev.scrollX === curScrollX &&
+      prev.scrollY === curScrollY &&
+      prev.zoom === curZoom
+        ? prev
+        : { scrollX: curScrollX, scrollY: curScrollY, zoom: curZoom },
+    );
+  }, []);
+
+  const updateSelectedElement = useCallback(
+    (elements: readonly any[], appState: any) => {
+      const el = getSingleSelectedElement(elements, appState);
+      if (!el) {
+        setSelectedElement(null);
+        setFloatingPos(null);
+        return;
+      }
+
+      const nextPos = getFloatingToolbarPosition(el, appState);
+      setSelectedElement((prev: any) =>
+        prev &&
+        prev.id === el.id &&
+        prev.version === el.version &&
+        prev.x === el.x &&
+        prev.y === el.y &&
+        prev.width === el.width &&
+        prev.height === el.height
+          ? prev
+          : { ...el },
+      );
+      setFloatingPos((prev) =>
+        prev && prev.x === nextPos.x && prev.y === nextPos.y ? prev : nextPos,
+      );
+    },
+    [],
+  );
+
   const handleCanvasChange = useCallback(
     (elements: readonly any[], appState: any, files: any) => {
       if (!elements || !Array.isArray(elements)) return;
-      if (appState?.activeTool?.type) {
-        setActiveTool((prev) =>
-          prev === appState.activeTool.type ? prev : appState.activeTool.type,
-        );
-      }
-      const curZoom = appState?.zoom?.value ?? 1;
-      const curScrollX = appState?.scrollX ?? 0;
-      const curScrollY = appState?.scrollY ?? 0;
-      setViewport((prev) =>
-        prev.scrollX === curScrollX &&
-        prev.scrollY === curScrollY &&
-        prev.zoom === curZoom
-          ? prev
-          : { scrollX: curScrollX, scrollY: curScrollY, zoom: curZoom },
-      );
-
-      const selectedIds = Object.keys(
-        appState?.selectedElementIds || {},
-      ).filter((id) => appState.selectedElementIds[id]);
-      if (selectedIds.length === 1) {
-        const el = elements.find(
-          (item: any) => item?.id === selectedIds[0] && !item?.isDeleted,
-        );
-        if (el) {
-          const z = appState.zoom?.value ?? 1;
-          const sw = Math.abs(el.width ?? 0) * z;
-          const sx =
-            (Math.min(el.x ?? 0, (el.x ?? 0) + (el.width ?? 0)) +
-              (appState.scrollX ?? 0)) *
-            z;
-          const sy =
-            (Math.min(el.y ?? 0, (el.y ?? 0) + (el.height ?? 0)) +
-              (appState.scrollY ?? 0)) *
-            z;
-          const tx = Math.round(sx + sw / 2);
-          const ty = Math.round(Math.max(70, sy - 54));
-          setSelectedElement((prev: any) => {
-            if (
-              prev &&
-              prev.id === el.id &&
-              prev.version === el.version &&
-              prev.x === el.x &&
-              prev.y === el.y &&
-              prev.width === el.width &&
-              prev.height === el.height
-            ) {
-              return prev;
-            }
-            return { ...el };
-          });
-          setFloatingPos((prev) =>
-            prev && prev.x === tx && prev.y === ty ? prev : { x: tx, y: ty },
-          );
-        } else {
-          setSelectedElement(null);
-          setFloatingPos(null);
-        }
-      } else {
-        setSelectedElement(null);
-        setFloatingPos(null);
-      }
-
+      updateActiveTool(appState);
+      updateViewport(appState);
+      updateSelectedElement(elements, appState);
       scheduleAutoSave(elements, appState, files);
     },
-    [scheduleAutoSave],
+    [updateActiveTool, updateViewport, updateSelectedElement, scheduleAutoSave],
   );
 
-  if (!mounted) {
+  if (loadError && !initialData) {
+    return (
+      <div className="flex size-full flex-col items-center justify-center gap-4 bg-muted/10 p-6 text-center">
+        <div className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+          <AlertCircle className="size-6" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-base font-semibold text-foreground">
+            Failed to load canvas
+          </h3>
+          <p className="max-w-sm text-sm text-muted-foreground">{loadError}</p>
+        </div>
+        <Button
+          onClick={retryLoad}
+          variant="outline"
+          className="gap-2"
+          disabled={isLoading}
+        >
+          <RefreshCw className={`size-4 ${isLoading ? "animate-spin" : ""}`} />
+          Retry loading
+        </Button>
+      </div>
+    );
+  }
+
+  if (!mounted || isLoading) {
     return (
       <div className="flex size-full items-center justify-center bg-muted/10">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />

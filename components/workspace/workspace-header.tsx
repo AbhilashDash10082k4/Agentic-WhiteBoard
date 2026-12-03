@@ -39,7 +39,9 @@ export function WorkspaceHeader({
 }: WorkspaceHeaderProps) {
   const [boardName, setBoardName] = React.useState(initialName);
   const [isEditing, setIsEditing] = React.useState(false);
-  const [saveStatus, setSaveStatus] = React.useState<"idle" | "saving" | "saved">("idle");
+  const [saveStatus, setSaveStatus] = React.useState<
+    "idle" | "saving" | "saved"
+  >("idle");
   const [activeTab, setActiveTab] = React.useState<string>("whiteboard");
   const inputRef = React.useRef<HTMLInputElement>(null);
 
@@ -64,14 +66,28 @@ export function WorkspaceHeader({
     setSaveStatus("saving");
 
     try {
-      await axios.post("/api/board", {
+      await axios.patch("/api/board", {
         boardId,
         name: trimmed,
       });
       setSaveStatus("saved");
       setTimeout(() => setSaveStatus("idle"), 2000);
-    } catch (error) {
-      console.error("Failed to save board name:", error);
+    } catch (error: any) {
+      if (error?.response?.status === 404) {
+        try {
+          await axios.post("/api/board", {
+            boardId,
+            name: trimmed,
+          });
+          setSaveStatus("saved");
+          setTimeout(() => setSaveStatus("idle"), 2000);
+          return;
+        } catch (createError) {
+          console.error("Failed to create board with name:", createError);
+        }
+      } else {
+        console.error("Failed to save board name:", error);
+      }
       setSaveStatus("idle");
     }
   };
@@ -89,7 +105,7 @@ export function WorkspaceHeader({
   return (
     <header
       className={`fixed top-2 right-2 z-30 flex items-center justify-between pointer-events-none transition-all duration-200 ${
-        isSidebarOpen ? "left-[16.5rem]" : "left-2"
+        isSidebarOpen ? "left-66" : "left-2"
       }`}
     >
       {/* Left controls: Sidebar toggle, Agentic WhiteBoard brand, Board name pill */}
@@ -140,22 +156,34 @@ export function WorkspaceHeader({
                 setIsEditing(true);
                 setTimeout(() => inputRef.current?.select(), 50);
               }}
-              className="flex items-center gap-1.5 text-xs font-semibold text-foreground hover:bg-muted/60 rounded px-1.5 py-0.5 transition-colors cursor-pointer max-w-[150px] sm:max-w-[200px] truncate"
+              className="flex items-center gap-1.5 text-xs font-semibold text-foreground hover:bg-muted/60 rounded px-1.5 py-0.5 transition-colors cursor-pointer max-w-37.5 sm:max-w-50 truncate"
               title="Click to rename board"
             >
               <span className="truncate">{boardName}</span>
-              {saveStatus === "saving" && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
-              {saveStatus === "saved" && <Check className="size-3 text-emerald-500" />}
+              {saveStatus === "saving" && (
+                <Loader2 className="size-3 animate-spin text-muted-foreground" />
+              )}
+              {saveStatus === "saved" && (
+                <Check className="size-3 text-emerald-500" />
+              )}
             </button>
           )}
 
           <div className="h-4 w-px bg-border/60 mx-0.5" />
 
-          <Button variant="ghost" size="icon-xs" className="size-6 text-muted-foreground hover:text-foreground cursor-pointer">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="size-6 text-muted-foreground hover:text-foreground cursor-pointer"
+          >
             <MoreVertical className="size-3.5" />
           </Button>
 
-          <Button variant="ghost" size="icon-xs" className="size-6 text-muted-foreground hover:text-foreground cursor-pointer">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="size-6 text-muted-foreground hover:text-foreground cursor-pointer"
+          >
             <Upload className="size-3.5" />
           </Button>
 
@@ -196,13 +224,28 @@ export function WorkspaceHeader({
       {/* Right controls: Timer, Reactions, Profile, Presentation, Share */}
       <div className="flex items-center gap-2 pointer-events-auto">
         <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-background/95 backdrop-blur-md px-1.5 py-1 shadow-xs">
-          <Button variant="ghost" size="icon-xs" className="size-7 text-muted-foreground hover:text-foreground cursor-pointer" title="Timer">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="size-7 text-muted-foreground hover:text-foreground cursor-pointer"
+            title="Timer"
+          >
             <Timer className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-xs" className="size-7 text-muted-foreground hover:text-foreground cursor-pointer" title="Notes & Comments">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="size-7 text-muted-foreground hover:text-foreground cursor-pointer"
+            title="Notes & Comments"
+          >
             <MessageSquare className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="icon-xs" className="size-7 text-muted-foreground hover:text-foreground cursor-pointer" title="Video chat">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="size-7 text-muted-foreground hover:text-foreground cursor-pointer"
+            title="Video chat"
+          >
             <Video className="size-3.5" />
           </Button>
         </div>

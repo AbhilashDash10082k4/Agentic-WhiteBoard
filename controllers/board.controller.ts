@@ -26,10 +26,15 @@ export class BoardController {
         boardId: body.boardId,
       });
 
-      return NextResponse.json({ success: true, data: savedBoard }, { status: 200 });
+      return NextResponse.json(
+        { success: true, data: savedBoard },
+        { status: 200 },
+      );
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Internal Server Error";
-      return NextResponse.json({ success: false, message }, { status: 500 });
+      const message =
+        error instanceof Error ? error.message : "Internal Server Error";
+      const status = message === "Board not found" ? 404 : 500;
+      return NextResponse.json({ success: false, message }, { status });
     }
   }
 
@@ -43,9 +48,15 @@ export class BoardController {
       if (boardId) {
         const board = await this.service.getBoardById(boardId);
         if (!board) {
-          return NextResponse.json({ success: false, message: "Board not found" }, { status: 404 });
+          return NextResponse.json(
+            { success: false, message: "Board not found" },
+            { status: 404 },
+          );
         }
-        return NextResponse.json({ success: true, data: board }, { status: 200 });
+        return NextResponse.json(
+          { success: true, data: board },
+          { status: 200 },
+        );
       }
 
       // Case 2: List all boards for the authenticated user (or starred only)
@@ -57,10 +68,15 @@ export class BoardController {
       const userBoards = isStarred
         ? await this.service.getStarredBoards(user.email)
         : await this.service.getUserBoards(user.email);
-      return NextResponse.json({ success: true, data: userBoards }, { status: 200 });
+      return NextResponse.json(
+        { success: true, data: userBoards },
+        { status: 200 },
+      );
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Internal Server Error";
-      return NextResponse.json({ success: false, message }, { status: 500 });
+      const message =
+        error instanceof Error ? error.message : "Internal Server Error";
+      const status = message === "Board not found" ? 404 : 500;
+      return NextResponse.json({ success: false, message }, { status });
     }
   }
 
@@ -81,14 +97,22 @@ export class BoardController {
       }
 
       if (!boardId) {
-        return NextResponse.json({ success: false, message: "Missing boardId" }, { status: 400 });
+        return NextResponse.json(
+          { success: false, message: "Missing boardId" },
+          { status: 400 },
+        );
       }
 
       await this.service.deleteBoard(boardId, user.email);
-      return NextResponse.json({ success: true, message: "Board deleted successfully" }, { status: 200 });
+      return NextResponse.json(
+        { success: true, message: "Board deleted successfully" },
+        { status: 200 },
+      );
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Internal Server Error";
-      return NextResponse.json({ success: false, message }, { status: 500 });
+      const message =
+        error instanceof Error ? error.message : "Internal Server Error";
+      const status = message === "Board not found" ? 404 : 500;
+      return NextResponse.json({ success: false, message }, { status });
     }
   }
 
@@ -101,21 +125,37 @@ export class BoardController {
 
       const body = await req.json();
       if (!body.boardId) {
-        return NextResponse.json({ success: false, message: "Missing boardId" }, { status: 400 });
+        return NextResponse.json(
+          { success: false, message: "Missing boardId" },
+          { status: 400 },
+        );
       }
 
       let updatedBoard = null;
       if (typeof body.name === "string") {
-        updatedBoard = await this.service.renameBoard(body.boardId, body.name, user.email);
+        updatedBoard = await this.service.renameBoard(
+          body.boardId,
+          body.name,
+          user.email,
+        );
       }
       if (typeof body.isStarred === "boolean") {
-        updatedBoard = await this.service.toggleStar(body.boardId, body.isStarred, user.email);
+        updatedBoard = await this.service.toggleStar(
+          body.boardId,
+          body.isStarred,
+          user.email,
+        );
       }
 
-      return NextResponse.json({ success: true, data: updatedBoard }, { status: 200 });
+      return NextResponse.json(
+        { success: true, data: updatedBoard },
+        { status: 200 },
+      );
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Internal Server Error";
-      return NextResponse.json({ success: false, message }, { status: 500 });
+      const message =
+        error instanceof Error ? error.message : "Internal Server Error";
+      const status = message === "Board not found" ? 404 : 500;
+      return NextResponse.json({ success: false, message }, { status });
     }
   }
 
@@ -130,7 +170,7 @@ export class BoardController {
       if (!body.boardId) {
         return NextResponse.json(
           { success: false, message: "Missing required boardId in body" },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
@@ -143,7 +183,10 @@ export class BoardController {
         version: body.version,
       });
 
-      return NextResponse.json({ success: true, data: savedData }, { status: 200 });
+      return NextResponse.json(
+        { success: true, data: savedData },
+        { status: 200 },
+      );
     } catch (error: unknown) {
       console.error("BoardController.handleSaveBoardData error:", error);
       if (error instanceof Error && error.message === "OCC_CONFLICT_DETECTED") {
@@ -151,13 +194,15 @@ export class BoardController {
           {
             success: false,
             conflict: true,
-            message: "Concurrent edit conflict: newer version exists on server.",
+            message:
+              "Concurrent edit conflict: newer version exists on server.",
           },
-          { status: 409 }
+          { status: 409 },
         );
       }
 
-      const message = error instanceof Error ? error.message : "Internal Server Error";
+      const message =
+        error instanceof Error ? error.message : "Internal Server Error";
       return NextResponse.json({ success: false, message }, { status: 500 });
     }
   }
@@ -165,21 +210,26 @@ export class BoardController {
   // Handle GET /api/board/data?boardId=...
   async handleGetBoardData(req: NextRequest): Promise<NextResponse> {
     try {
+      const auth = await requireAuthUser();
+      if (auth.errorResponse) return auth.errorResponse;
+      const { user } = auth;
       const { searchParams } = new URL(req.url);
       const boardId = searchParams.get("boardId");
 
       if (!boardId) {
         return NextResponse.json(
           { success: false, message: "Missing required boardId query param" },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
       const data = await this.service.getBoardDataByBoardId(boardId);
       return NextResponse.json({ success: true, data }, { status: 200 });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Internal Server Error";
-      return NextResponse.json({ success: false, message }, { status: 500 });
+      const message =
+        error instanceof Error ? error.message : "Internal Server Error";
+      const status = message === "Board not found" ? 404 : 500;
+      return NextResponse.json({ success: false, message }, { status });
     }
   }
 }

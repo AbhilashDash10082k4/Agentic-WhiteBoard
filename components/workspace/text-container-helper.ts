@@ -1,11 +1,11 @@
 /**
  * File: text-container-helper.ts
  * Description: Ensures shapes (rectangles, diamonds, ellipses) have bound text containers for inline text editing.
- * Connects to: ai-canvas-generator.ts, fractional-index-helper.ts, FloatingToolBar.tsx
+ * Connects to: ai-canvas-generator.ts, lib/canvas/binding-repair.ts, FloatingToolBar.tsx
  */
 
 import { convertToElements } from "./ai-chat/ai-canvas-generator";
-import { repairFractionalIndicesAndBindings } from "./fractional-index-helper";
+import { repairBindings } from "@/lib/canvas/binding-repair";
 
 /**
  * Function: ensureShapeTextContainer
@@ -66,7 +66,7 @@ export async function ensureShapeTextContainer(
     (el: any) => el.id !== shape.id && el.containerId !== shape.id,
   );
 
-  const updated = repairFractionalIndicesAndBindings([...rest, ...converted]);
+  const updated = repairBindings([...rest, ...converted]);
   excalidrawAPI.updateScene({
     elements: updated,
   });
