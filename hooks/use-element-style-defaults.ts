@@ -27,20 +27,6 @@ export interface WorkspaceStyleDefaults {
   byType: Record<string, ElementStyleRecord>;
 }
 
-const STYLE_KEYS: (keyof ElementStyleRecord)[] = [
-  "strokeColor",
-  "backgroundColor",
-  "fillStyle",
-  "strokeWidth",
-  "strokeStyle",
-  "roughness",
-  "roundness",
-  "fontFamily",
-  "fontSize",
-  "textAlign",
-  "opacity",
-];
-
 const STYLE_TO_APP_STATE_MAP: Record<keyof ElementStyleRecord, string> = {
   strokeColor: "currentItemStrokeColor",
   backgroundColor: "currentItemBackgroundColor",
@@ -54,6 +40,10 @@ const STYLE_TO_APP_STATE_MAP: Record<keyof ElementStyleRecord, string> = {
   textAlign: "currentItemTextAlign",
   opacity: "currentItemOpacity",
 };
+
+const STYLE_KEYS = Object.keys(
+  STYLE_TO_APP_STATE_MAP,
+) as (keyof ElementStyleRecord)[];
 
 /**
  * Function: getStorageKey

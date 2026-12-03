@@ -53,11 +53,11 @@ export function sanitizeElements(elements: unknown): any[] {
 }
 
 /**
- * Function: extractSafeAppState
+ * Function: sanitizeAppState
  * Description: Extracts only serializable persisted canvas appState properties shared by client hashing and server persistence.
  * Connects to: canvas-signature.ts, board.service.ts
  */
-export function extractSafeAppState(
+export function sanitizeAppState(
   appState: unknown,
 ): Record<string, unknown> {
   if (!appState || typeof appState !== "object") return {};

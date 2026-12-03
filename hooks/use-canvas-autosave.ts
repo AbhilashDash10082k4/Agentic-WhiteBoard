@@ -1,6 +1,6 @@
 /**
  * File: use-canvas-autosave.ts
- * Description: Hook orchestrating canvas initial loading, error handling with retries, signature-based autosaving, and optimistic concurrency.
+ * Description: Hook orchestrating canvas initial loading, error handling with retries, serialized signature-based autosaving, and optimistic concurrency.
  * Connects to: Whiteboard.tsx, lib/canvas/element-normalizer.ts, lib/canvas/canvas-signature.ts, /api/board/data
  */
 
@@ -11,44 +11,70 @@ import { toast } from "@/hooks/use-toast";
 import { sanitizeElements } from "@/lib/canvas/element-normalizer";
 import { getCanvasSignature } from "@/lib/canvas/canvas-signature";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type {
+  AppState,
+  BinaryFileData,
+  BinaryFiles,
+  ExcalidrawImperativeAPI,
+  ExcalidrawInitialDataState,
+} from "@excalidraw/excalidraw/types";
+
+interface CanvasSnapshot {
+  elements: readonly ExcalidrawElement[];
+  appState: Partial<AppState>;
+  files: BinaryFiles;
+}
+
+interface BoardDataResponse {
+  elements?: ExcalidrawElement[];
+  appState?: ExcalidrawInitialDataState["appState"];
+  files?: BinaryFiles;
+  version?: number;
+}
 
 /**
  * Function: useCanvasAutoSave
- * Description: Loads initial board data with explicit error tracking, exposes retry mechanism, and throttles canvas changes to save endpoint.
+ * Description: Loads initial board data with error tracking and serializes throttled canvas updates via OCC.
  * Connects to: Whiteboard.tsx
  */
 export function useCanvasAutoSave(boardId: string) {
   const [mounted, setMounted] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [initialData, setInitialData] = useState<any>(null);
+  const [initialData, setInitialData] =
+    useState<ExcalidrawInitialDataState | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">(
     "idle",
   );
 
-  const excalidrawAPIRef = useRef<any>(null);
-  const filesRef = useRef<Record<string, any>>({});
-  const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const statusResetTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const excalidrawAPIRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  const filesRef = useRef<BinaryFiles>({});
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const currentVersionRef = useRef<number>(1);
   const lastSavedSigRef = useRef<string>("");
-  const latestDataRef = useRef<any>(null);
+  const latestDataRef = useRef<CanvasSnapshot | null>(null);
   const isInitialLoadRef = useRef(true);
   const isSavingRef = useRef(false);
   const hasPendingChangesRef = useRef(false);
 
-  const getMergedFiles = useCallback((extraFiles?: Record<string, any>) => {
-    const sceneFiles = excalidrawAPIRef.current?.getFiles
-      ? excalidrawAPIRef.current.getFiles()
-      : {};
-    return {
-      ...filesRef.current,
-      ...sceneFiles,
-      ...(extraFiles || {}),
-    };
-  }, []);
+  const getMergedFiles = useCallback(
+    (extraFiles?: BinaryFiles): BinaryFiles => {
+      const sceneFiles: BinaryFiles =
+        excalidrawAPIRef.current?.getFiles?.() ?? {};
+      return {
+        ...filesRef.current,
+        ...sceneFiles,
+        ...(extraFiles || {}),
+      };
+    },
+    [],
+  );
 
-  // Serialized, coalescing save coordinator preventing concurrent requests and stale-version races
+  // Serialized, coalescing save coordinator preventing concurrent writes and stale-version races
   const saveCanvasChanges = useCallback(async () => {
     if (!latestDataRef.current || !boardId) return;
 
@@ -82,7 +108,10 @@ export function useCanvasAutoSave(boardId: string) {
     let shouldFlushNext = false;
 
     try {
-      const res = await axios.post("/api/board/data", {
+      const res = await axios.post<{
+        success?: boolean;
+        data?: BoardDataResponse;
+      }>("/api/board/data", {
         boardId,
         version: currentVersionRef.current,
         elements: snapshot.elements,
@@ -105,13 +134,15 @@ export function useCanvasAutoSave(boardId: string) {
         shouldFlushNext =
           hasPendingChangesRef.current || latestSig !== requestSig;
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const status = axios.isAxiosError(error)
+        ? error.response?.status
+        : undefined;
       setSaveStatus("idle");
       toast({
-        title:
-          error?.response?.status === 409 ? "Sync Conflict" : "Save failed",
+        title: status === 409 ? "Sync Conflict" : "Save failed",
         description:
-          error?.response?.status === 409
+          status === 409
             ? "Newer version on server."
             : "Could not auto-save canvas changes.",
         variant: "destructive",
@@ -134,7 +165,11 @@ export function useCanvasAutoSave(boardId: string) {
   }, [boardId, getMergedFiles]);
 
   const scheduleAutoSave = useCallback(
-    (elements: readonly any[], appState: any, files: any) => {
+    (
+      elements: readonly ExcalidrawElement[],
+      appState: AppState,
+      files: BinaryFiles,
+    ) => {
       if (isInitialLoadRef.current) return;
 
       const mergedFiles = getMergedFiles(files);
@@ -174,46 +209,61 @@ export function useCanvasAutoSave(boardId: string) {
     setIsLoading(true);
 
     try {
-      const res = await axios.get(`/api/board/data?boardId=${boardId}`);
+      const res = await axios.get<{
+        success?: boolean;
+        data?: BoardDataResponse;
+      }>(`/api/board/data?boardId=${boardId}`);
       if (res.data?.success && res.data?.data) {
         const { elements, appState, files, version } = res.data.data;
         if (version) currentVersionRef.current = version;
 
-        const loadedFiles = files && typeof files === "object" ? files : {};
+        const loadedFiles: BinaryFiles =
+          files && typeof files === "object" ? files : {};
         filesRef.current = { ...loadedFiles };
 
         if (elements || appState || Object.keys(loadedFiles).length > 0) {
-          const sanitized = sanitizeElements(elements);
+          const sanitized = sanitizeElements(
+            elements,
+          ) as ExcalidrawElement[];
+          const initialAppState: ExcalidrawInitialDataState["appState"] =
+            appState || {};
           setInitialData({
             elements: sanitized,
-            appState: appState || {},
+            appState: initialAppState,
             files: loadedFiles,
           });
           lastSavedSigRef.current = getCanvasSignature(
             sanitized,
-            appState || {},
+            initialAppState,
             loadedFiles,
           );
 
           if (excalidrawAPIRef.current) {
+            const currentAppState = excalidrawAPIRef.current.getAppState();
             excalidrawAPIRef.current.updateScene({
               elements: sanitized,
-              appState: appState || {},
+              appState: {
+                ...currentAppState,
+                ...(initialAppState as Partial<AppState>),
+              },
             });
             if (
               Object.keys(loadedFiles).length > 0 &&
               typeof excalidrawAPIRef.current.addFiles === "function"
             ) {
-              excalidrawAPIRef.current.addFiles(Object.values(loadedFiles));
+              excalidrawAPIRef.current.addFiles(
+                Object.values(loadedFiles) as BinaryFileData[],
+              );
             }
           }
         }
       }
-    } catch (err: any) {
-      const message =
-        err?.response?.data?.message ||
-        err?.message ||
-        "Failed to load board data";
+    } catch (err: unknown) {
+      const message = axios.isAxiosError(err)
+        ? err.response?.data?.message || err.message
+        : err instanceof Error
+          ? err.message
+          : "Failed to load board data";
       console.error(
         `[useCanvasAutoSave] Initial board loading failed for board ${boardId}:`,
         err,
@@ -234,14 +284,15 @@ export function useCanvasAutoSave(boardId: string) {
 
   const retryLoad = useCallback(() => {
     isInitialLoadRef.current = true;
-    loadBoardData();
+    void loadBoardData();
   }, [loadBoardData]);
 
   useEffect(() => {
-    loadBoardData();
+    void loadBoardData();
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      if (statusResetTimerRef.current) clearTimeout(statusResetTimerRef.current);
+      if (statusResetTimerRef.current)
+        clearTimeout(statusResetTimerRef.current);
     };
   }, [loadBoardData]);
 

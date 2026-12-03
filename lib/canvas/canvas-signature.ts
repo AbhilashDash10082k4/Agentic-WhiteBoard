@@ -4,7 +4,7 @@
  * Connects to: element-normalizer.ts, use-canvas-autosave.ts
  */
 
-import { extractSafeAppState } from "./element-normalizer";
+import { sanitizeAppState } from "./element-normalizer";
 
 /**
  * Function: hashString
@@ -55,7 +55,7 @@ export function getCanvasSignature(
   const safeElements = Array.isArray(elements) ? elements : [];
   const elementsHash = hashString(canonicalSerialize(safeElements));
 
-  const safeAppState = extractSafeAppState(appState);
+  const safeAppState = sanitizeAppState(appState);
   const appStateHash = hashString(canonicalSerialize(safeAppState));
 
   const fileKeys = files ? Object.keys(files).sort() : [];

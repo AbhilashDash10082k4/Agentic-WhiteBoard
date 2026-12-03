@@ -12,7 +12,7 @@ import { type Board, type BoardData } from "@/db";
 import { validateElements } from "@/lib/canvas/element-validator";
 import {
   sanitizeElements,
-  extractSafeAppState,
+  sanitizeAppState,
 } from "@/lib/canvas/element-normalizer";
 
 export interface CreateBoardDTO {
@@ -80,6 +80,16 @@ export class BoardService {
     return this.repository.findBoardsByUserEmail(email, true);
   }
 
+  // Centralized authorization check distinguishing missing boards from forbidden access
+  private async throwUnauthorizedOrMissing(
+    boardId: string,
+    action: string,
+  ): Promise<never> {
+    const existing = await this.repository.findBoardById(boardId);
+    if (!existing) throw new Error("Board not found");
+    throw new Error(`Unauthorized to ${action} this board`);
+  }
+
   // Rename board atomically checking ownership in one update path
   async renameBoard(
     boardId: string,
@@ -92,10 +102,7 @@ export class BoardService {
       email,
     );
     if (updated) return updated;
-
-    const existing = await this.repository.findBoardById(boardId);
-    if (!existing) throw new Error("Board not found");
-    throw new Error("Unauthorized to rename this board");
+    return this.throwUnauthorizedOrMissing(boardId, "rename");
   }
 
   // Toggle starred status atomically checking ownership in one update path
@@ -106,10 +113,7 @@ export class BoardService {
   ): Promise<Board> {
     const updated = await this.repository.toggleStar(boardId, isStarred, email);
     if (updated) return updated;
-
-    const existing = await this.repository.findBoardById(boardId);
-    if (!existing) throw new Error("Board not found");
-    throw new Error("Unauthorized to modify this board");
+    return this.throwUnauthorizedOrMissing(boardId, "modify");
   }
 
   // Delete board delegating ownership + deletion to repository without double fetch
@@ -125,7 +129,7 @@ export class BoardService {
 
     const safeAppState =
       dto.appState && typeof dto.appState === "object"
-        ? extractSafeAppState(dto.appState)
+        ? sanitizeAppState(dto.appState)
         : dto.appState;
 
     let elementsPayload: unknown = undefined;

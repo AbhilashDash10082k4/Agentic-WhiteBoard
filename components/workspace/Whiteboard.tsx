@@ -179,6 +179,19 @@ export function Whiteboard({
       appState: { zoom: { value: Math.min(3, cur + 0.1) } },
     });
   }, [excalidrawAPIRef]);
+  const updateZoom = useCallback(
+    (delta: number | null) => {
+      const api = excalidrawAPIRef.current;
+      if (!api) return;
+      const current = api.getAppState()?.zoom?.value ?? 1;
+      const value =
+        delta === null ? 1 : Math.min(3, Math.max(0.1, current + delta));
+      api.updateScene({
+        appState: { zoom: { value } } as any,
+      });
+    },
+    [excalidrawAPIRef],
+  );
 
   const handleZoomOut = useCallback(() => {
     if (!excalidrawAPIRef.current) return;
@@ -348,6 +361,9 @@ export function Whiteboard({
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
         onResetZoom={handleResetZoom}
+        onZoomIn={() => updateZoom(0.1)}
+        onZoomOut={() => updateZoom(-0.1)}
+        onResetZoom={() => updateZoom(null)}
       />
 
       <div className="absolute right-4 bottom-16 z-20 pointer-events-none">

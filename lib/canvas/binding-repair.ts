@@ -26,6 +26,7 @@ export function repairBindings(elements: readonly any[], force = false): any[] {
     }
   }
 
+  // Pass 1: Normalize container <-> bound text two-way references in map
   for (const el of elementsMap.values()) {
     if (Array.isArray(el.boundElements)) {
       el.boundElements = el.boundElements.filter((b: any) => {
@@ -51,11 +52,13 @@ export function repairBindings(elements: readonly any[], force = false): any[] {
     }
   }
 
+  // Pass 2: Place bound text directly after container and assign ascending keys in one write loop
+  const keys = generateNKeysBetween(null, null, elementsMap.size);
   const visited = new Set<string>();
   const ordered: any[] = [];
 
-  for (const el of elements) {
-    if (!el?.id || visited.has(el.id)) continue;
+  for (const el of elementsMap.values()) {
+    if (visited.has(el.id)) continue;
 
     if (
       el.type === "text" &&
@@ -67,15 +70,16 @@ export function repairBindings(elements: readonly any[], force = false): any[] {
     }
 
     visited.add(el.id);
-    const current = elementsMap.get(el.id);
-    ordered.push(current);
+    el.index = keys[ordered.length];
+    ordered.push(el);
 
-    if (Array.isArray(current.boundElements)) {
-      for (const b of current.boundElements) {
-        if (b?.type === "text" && elementsMap.has(b.id) && !visited.has(b.id)) {
+    if (Array.isArray(el.boundElements)) {
+      for (const b of el.boundElements) {
+        if (b?.type === "text" && !visited.has(b.id)) {
           const textEl = elementsMap.get(b.id);
-          if (textEl && textEl.containerId === current.id) {
+          if (textEl && textEl.containerId === el.id) {
             visited.add(textEl.id);
+            textEl.index = keys[ordered.length];
             ordered.push(textEl);
           }
         }
@@ -83,16 +87,5 @@ export function repairBindings(elements: readonly any[], force = false): any[] {
     }
   }
 
-  for (const el of elementsMap.values()) {
-    if (!visited.has(el.id)) {
-      visited.add(el.id);
-      ordered.push(el);
-    }
-  }
-
-  const keys = generateNKeysBetween(null, null, ordered.length);
-  return ordered.map((el, idx) => ({
-    ...el,
-    index: keys[idx],
-  }));
+  return ordered;
 }
