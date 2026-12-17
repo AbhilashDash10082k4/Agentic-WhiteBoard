@@ -213,7 +213,7 @@ CRITICAL REQUIREMENTS:
       ];
     }
 
-    return rawArray.map((el, i) => ({
+    return rawArray.map((el: Record<string, any>, i: number) => ({
       id: el.id || `ai-${Date.now()}-${i}`,
       type: el.type || "rectangle",
       x: typeof el.x === "number" ? el.x : fallbackX + (i % 3) * 240,

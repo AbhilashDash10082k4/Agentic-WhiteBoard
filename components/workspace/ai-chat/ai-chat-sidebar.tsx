@@ -30,7 +30,7 @@ interface AIChatSidebarProps {
     diagramType: string;
     prompt: string;
     apiKey: string;
-    provider: "gemini" | "openai";
+    provider: string;
   }) => void;
   isGenerating?: boolean;
 }
