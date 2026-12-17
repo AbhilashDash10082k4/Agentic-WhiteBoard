@@ -1,17 +1,34 @@
 /**
  * File: auth.ts
- * Description: Clerk authentication guard and deterministic RFC 4122 UUID v5 derivation for database foreign keys.
- * Connects to: controllers/board.controller.ts, controllers/credential.controller.ts
+ * Description: Clerk authentication guard, stable Clerk-to-DB user identity resolution, and typed HTTP error classes.
+ * Connects to: db/index.ts, db/schema.ts, controllers/board.controller.ts, controllers/credential.controller.ts, app/api/user/route.ts
  */
 
 import { currentUser } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
+import { eq, isNull, and } from "drizzle-orm";
+import { db, users, type User } from "@/db";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+export class ForbiddenError extends Error {
+  constructor(message = "Forbidden: you do not own this resource") {
+    super(message);
+    this.name = "ForbiddenError";
+  }
+}
+
+export class NotFoundError extends Error {
+  constructor(message = "Resource not found") {
+    super(message);
+    this.name = "NotFoundError";
+  }
+}
+
 export interface AuthenticatedUser {
+  id: number;
   clerkUserId: string;
   userUuid: string;
   email: string;
@@ -44,9 +61,65 @@ export function getClerkUserUuid(clerkId: string): string {
 }
 
 /**
+ * Function: resolveApplicationUser
+ * Description: Maps stable Clerk user ID to application users row, backfilling legacy unlinked email rows if needed.
+ * Connects to: requireAuthUser, app/api/user/route.ts
+ */
+export async function resolveApplicationUser(
+  clerkUserId: string,
+  email: string,
+  name: string,
+): Promise<User> {
+  const byClerk = await db
+    .select()
+    .from(users)
+    .where(eq(users.clerkUserId, clerkUserId))
+    .limit(1);
+
+  if (byClerk[0]) {
+    if (byClerk[0].email !== email || (name && byClerk[0].name !== name)) {
+      const updated = await db
+        .update(users)
+        .set({ email, name: name || byClerk[0].name })
+        .where(eq(users.id, byClerk[0].id))
+        .returning();
+      return updated[0] ?? byClerk[0];
+    }
+    return byClerk[0];
+  }
+
+  // Link legacy unlinked user record once by email before inserting new user
+  const legacyLinked = await db
+    .update(users)
+    .set({ clerkUserId, name: name || undefined })
+    .where(and(eq(users.email, email), isNull(users.clerkUserId)))
+    .returning();
+
+  if (legacyLinked[0]) return legacyLinked[0];
+
+  const inserted = await db
+    .insert(users)
+    .values({ clerkUserId, email, name })
+    .onConflictDoNothing({ target: users.clerkUserId })
+    .returning();
+
+  if (inserted[0]) return inserted[0];
+
+  const fallback = await db
+    .select()
+    .from(users)
+    .where(eq(users.clerkUserId, clerkUserId))
+    .limit(1);
+  if (!fallback[0]) {
+    throw new Error("Failed to resolve authenticated user identity");
+  }
+  return fallback[0];
+}
+
+/**
  * Function: requireAuthUser
- * Description: Extracts authenticated Clerk session and derives user identity for Next.js API Route Handlers.
- * Connects to: board.controller.ts, credential.controller.ts
+ * Description: Authenticates Clerk session and attaches trusted DB user ID for downstream controller/service calls.
+ * Connects to: board.controller.ts, credential.controller.ts, app/api/user/route.ts
  */
 export async function requireAuthUser(): Promise<AuthResult> {
   const clerkUser = await currentUser();
@@ -69,12 +142,20 @@ export async function requireAuthUser(): Promise<AuthResult> {
     };
   }
 
+  const displayName = clerkUser.fullName || clerkUser.firstName || "User";
+  const dbUser = await resolveApplicationUser(
+    clerkUser.id,
+    userEmail,
+    displayName,
+  );
+
   return {
     user: {
+      id: dbUser.id,
       clerkUserId: clerkUser.id,
       userUuid: getClerkUserUuid(clerkUser.id),
       email: userEmail,
-      name: clerkUser.fullName || clerkUser.firstName || "User",
+      name: displayName,
     },
   };
 }

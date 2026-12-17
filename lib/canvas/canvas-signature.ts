@@ -1,16 +1,14 @@
 /**
  * File: canvas-signature.ts
- * Description: Computes deterministic content-hashed canvas signatures covering all persisted elements, files, and appState fields.
+ * Description: Computes deterministic checksum for persistable elements (geometry/style/text), file IDs, and canvas settings (excluding zoom/scroll/theme/placeholders).
  * Connects to: element-normalizer.ts, use-canvas-autosave.ts
  */
 
-import { sanitizeAppState } from "./element-normalizer";
+import {
+  filterPersistableElements,
+  sanitizeAppState,
+} from "./element-normalizer";
 
-/**
- * Function: hashString
- * Description: Computes a deterministic 64-bit dual FNV-1a digest for fixed-size canonical state comparison.
- * Connects to: getCanvasSignature
- */
 function hashString(input: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x811c9dc5;
@@ -24,11 +22,6 @@ function hashString(input: string): string {
   return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
 }
 
-/**
- * Function: canonicalSerialize
- * Description: Deterministically serializes objects/arrays with sorted keys and omits undefined values for stable hashing.
- * Connects to: getCanvasSignature
- */
 function canonicalSerialize(value: unknown): string {
   if (value === null || value === undefined) return "null";
   if (typeof value !== "object") return JSON.stringify(value);
@@ -44,7 +37,7 @@ function canonicalSerialize(value: unknown): string {
 
 /**
  * Function: getCanvasSignature
- * Description: Builds a complete content signature from all persisted element properties, file identity/content, and persisted appState fields.
+ * Description: Generates content hash over persistable elements, canvas background/grid, and binary asset keys without zoom/scroll/theme/selection noise.
  * Connects to: use-canvas-autosave.ts
  */
 export function getCanvasSignature(
@@ -52,10 +45,11 @@ export function getCanvasSignature(
   appState: any,
   files?: Record<string, any>,
 ): string {
-  const safeElements = Array.isArray(elements) ? elements : [];
-  const elementsHash = hashString(canonicalSerialize(safeElements));
+  const persistable = filterPersistableElements(elements);
+  const elementsHash = hashString(canonicalSerialize(persistable));
 
-  const safeAppState = sanitizeAppState(appState);
+  // Theme saves separately when toggled; scroll/zoom/selection are never persisted
+  const safeAppState = sanitizeAppState(appState, false);
   const appStateHash = hashString(canonicalSerialize(safeAppState));
 
   const fileKeys = files ? Object.keys(files).sort() : [];
@@ -64,10 +58,10 @@ export function getCanvasSignature(
       const f = files?.[id];
       const contentHash =
         typeof f?.dataURL === "string" ? hashString(f.dataURL) : "";
-      return `${id}:${f?.id ?? ""}:${f?.mimeType ?? ""}:${f?.created ?? ""}:${f?.lastRetrieved ?? ""}:${f?.version ?? ""}:${contentHash}`;
+      return `${id}:${f?.id ?? ""}:${f?.mimeType ?? ""}:${f?.created ?? ""}:${contentHash}`;
     })
     .join("|");
   const filesHash = hashString(fileManifest);
 
-  return `v2:${safeElements.length}:${elementsHash}|${appStateHash}|${fileKeys.length}:${filesHash}`;
+  return `v3:${persistable.length}:${elementsHash}|${appStateHash}|${fileKeys.length}:${filesHash}`;
 }

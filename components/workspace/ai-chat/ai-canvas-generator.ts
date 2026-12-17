@@ -82,6 +82,7 @@ export async function createAIGenerationPlaceholderElements(
       strokeStyle: "dashed",
       roughness: 1,
       roundness: { type: 3 },
+      customData: { isTemporaryPlaceholder: true },
       label: {
         text: `✨ ${title}\n\nStructuring components & layout...`,
         fontSize: 16,

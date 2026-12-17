@@ -1,12 +1,12 @@
 /**
  * File: use-element-style-defaults.ts
- * Description: Hook and persistence manager that remembers element style adjustments (colors, stroke, font, alignment) as workspace defaults for future elements.
+ * Description: Reducer-backed hook persisting workspace element style defaults and syncing them to Excalidraw appState.
  * Connects to: Whiteboard.tsx, FloatingToolBar.tsx, CanvasToolbar.tsx
  */
 
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 
 export interface ElementStyleRecord {
   strokeColor?: string;
@@ -45,24 +45,45 @@ const STYLE_KEYS = Object.keys(
   STYLE_TO_APP_STATE_MAP,
 ) as (keyof ElementStyleRecord)[];
 
-/**
- * Function: getStorageKey
- * Description: Generates localStorage key for whiteboard style defaults scoped to boardId.
- * Connects to: loadStyleDefaults, saveStyleDefaults
- */
+type StyleDefaultsAction =
+  | { type: "LOADED"; defaults: WorkspaceStyleDefaults }
+  | {
+      type: "STYLE_RECORDED";
+      elementType: string;
+      updates: ElementStyleRecord;
+    };
+
+function styleDefaultsReducer(
+  state: WorkspaceStyleDefaults,
+  action: StyleDefaultsAction,
+): WorkspaceStyleDefaults {
+  switch (action.type) {
+    case "LOADED":
+      return action.defaults;
+    case "STYLE_RECORDED": {
+      const typeKey = action.elementType || "general";
+      return {
+        global: { ...state.global, ...action.updates },
+        byType: {
+          ...state.byType,
+          [typeKey]: {
+            ...(state.byType[typeKey] || {}),
+            ...action.updates,
+          },
+        },
+      };
+    }
+    default:
+      return state;
+  }
+}
+
 function getStorageKey(boardId: string): string {
   return `agentic_whiteboard_style_defaults_${boardId || "default"}`;
 }
 
-/**
- * Function: loadStyleDefaults
- * Description: Loads saved style defaults from localStorage with fallback to empty structures.
- * Connects to: useElementStyleDefaults
- */
 export function loadStyleDefaults(boardId: string): WorkspaceStyleDefaults {
-  if (typeof window === "undefined") {
-    return { global: {}, byType: {} };
-  }
+  if (typeof window === "undefined") return { global: {}, byType: {} };
   try {
     const raw = localStorage.getItem(getStorageKey(boardId));
     if (!raw) return { global: {}, byType: {} };
@@ -76,11 +97,6 @@ export function loadStyleDefaults(boardId: string): WorkspaceStyleDefaults {
   }
 }
 
-/**
- * Function: saveStyleDefaults
- * Description: Persists workspace style defaults to localStorage.
- * Connects to: useElementStyleDefaults
- */
 export function saveStyleDefaults(
   boardId: string,
   defaults: WorkspaceStyleDefaults,
@@ -93,11 +109,6 @@ export function saveStyleDefaults(
   }
 }
 
-/**
- * Function: applyStylesToExcalidraw
- * Description: Maps style attributes to Excalidraw appState currentItem* properties and updates scene.
- * Connects to: useElementStyleDefaults
- */
 export function applyStylesToExcalidraw(
   excalidrawAPI: any,
   styles: ElementStyleRecord,
@@ -107,10 +118,7 @@ export function applyStylesToExcalidraw(
   const appStateUpdates: Record<string, any> = {};
   for (const key of STYLE_KEYS) {
     if (styles[key] !== undefined) {
-      const appStateKey = STYLE_TO_APP_STATE_MAP[key];
-      if (appStateKey) {
-        appStateUpdates[appStateKey] = styles[key];
-      }
+      appStateUpdates[STYLE_TO_APP_STATE_MAP[key]] = styles[key];
     }
   }
 
@@ -121,67 +129,49 @@ export function applyStylesToExcalidraw(
 
 /**
  * Function: useElementStyleDefaults
- * Description: Manages workspace element style defaults, syncing changes from modified elements to future element creation.
+ * Description: Manages workspace element style defaults with an explicit reducer, persisting changes per board.
  * Connects to: Whiteboard.tsx, FloatingToolBar.tsx
  */
 export function useElementStyleDefaults(boardId: string, excalidrawAPI: any) {
-  const defaultsRef = useRef<WorkspaceStyleDefaults>({
+  const [defaults, dispatch] = useReducer(styleDefaultsReducer, {
     global: {},
     byType: {},
   });
+  const defaultsRef = useRef(defaults);
+  defaultsRef.current = defaults;
 
-  // Load defaults on mount / boardId change
   useEffect(() => {
-    defaultsRef.current = loadStyleDefaults(boardId);
+    dispatch({ type: "LOADED", defaults: loadStyleDefaults(boardId) });
   }, [boardId]);
 
-  // Sync saved defaults to Excalidraw when API is ready
   useEffect(() => {
     if (!excalidrawAPI) return;
-    const initial = defaultsRef.current.global;
-    if (Object.keys(initial).length > 0) {
-      applyStylesToExcalidraw(excalidrawAPI, initial);
+    if (Object.keys(defaultsRef.current.global).length > 0) {
+      applyStylesToExcalidraw(excalidrawAPI, defaultsRef.current.global);
     }
   }, [excalidrawAPI]);
 
-  // Record style updates from an active element and set as defaults
   const recordStyleChange = useCallback(
     (elementType: string, updates: Record<string, any>) => {
       const filtered: ElementStyleRecord = {};
       let hasStyleKey = false;
-
       for (const key of STYLE_KEYS) {
         if (updates[key] !== undefined) {
           filtered[key] = updates[key];
           hasStyleKey = true;
         }
       }
-
       if (!hasStyleKey) return;
 
-      const current = defaultsRef.current;
-      const typeKey = elementType || "general";
-      const updatedByType = {
-        ...current.byType,
-        [typeKey]: {
-          ...(current.byType[typeKey] || {}),
-          ...filtered,
-        },
-      };
-      const updatedGlobal = {
-        ...current.global,
-        ...filtered,
-      };
+      const nextState = styleDefaultsReducer(defaultsRef.current, {
+        type: "STYLE_RECORDED",
+        elementType,
+        updates: filtered,
+      });
+      defaultsRef.current = nextState;
+      dispatch({ type: "STYLE_RECORDED", elementType, updates: filtered });
+      saveStyleDefaults(boardId, nextState);
 
-      const newDefaults: WorkspaceStyleDefaults = {
-        global: updatedGlobal,
-        byType: updatedByType,
-      };
-
-      defaultsRef.current = newDefaults;
-      saveStyleDefaults(boardId, newDefaults);
-
-      // Immediately sync with Excalidraw currentItem props
       if (excalidrawAPI) {
         applyStylesToExcalidraw(excalidrawAPI, filtered);
       }
@@ -189,14 +179,12 @@ export function useElementStyleDefaults(boardId: string, excalidrawAPI: any) {
     [boardId, excalidrawAPI],
   );
 
-  // Apply stored defaults when switching tools (e.g., rectangle, arrow, text)
   const applyToolDefaults = useCallback(
     (toolType: string) => {
       if (!excalidrawAPI) return;
-      const toolStyles = defaultsRef.current.byType[toolType];
       const merged = {
         ...defaultsRef.current.global,
-        ...(toolStyles || {}),
+        ...(defaultsRef.current.byType[toolType] || {}),
       };
       if (Object.keys(merged).length > 0) {
         applyStylesToExcalidraw(excalidrawAPI, merged);
@@ -206,12 +194,10 @@ export function useElementStyleDefaults(boardId: string, excalidrawAPI: any) {
   );
 
   const getDefaultsForType = useCallback(
-    (elementType: string): ElementStyleRecord => {
-      return {
-        ...defaultsRef.current.global,
-        ...(defaultsRef.current.byType[elementType] || {}),
-      };
-    },
+    (elementType: string): ElementStyleRecord => ({
+      ...defaultsRef.current.global,
+      ...(defaultsRef.current.byType[elementType] || {}),
+    }),
     [],
   );
 

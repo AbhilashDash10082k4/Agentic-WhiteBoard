@@ -1,7 +1,7 @@
 /**
  * File: Whiteboard.tsx
- * Description: Core whiteboard component integrating dynamic Excalidraw instance, toolbars, overlays, and autosave.
- * Connects to: FloatingToolBar.tsx, magnetic-connector-overlay.tsx, canvas-toolbar.tsx, canvas-bottom-bar.tsx, use-canvas-autosave.ts, lib/canvas/binding-repair.ts
+ * Description: Core whiteboard workspace wiring Excalidraw canvas, reducer-managed UI state, XState autosave/AI, and overlays.
+ * Connects to: whiteboard-ui-reducer.ts, FloatingToolBar.tsx, magnetic-connector-overlay.tsx, use-canvas-autosave.ts, scene-element-operations.ts
  */
 
 "use client";
@@ -18,7 +18,10 @@ import { AIChatPopover } from "@/components/workspace/ai-chat/ai-chat-popover";
 import { AIChatSidebar } from "@/components/workspace/ai-chat/ai-chat-sidebar";
 import { ChatMessage } from "@/components/workspace/ai-chat/ai-chat-types";
 import { ensureShapeTextContainer } from "./text-container-helper";
-import { repairBindings } from "@/lib/canvas/binding-repair";
+import {
+  repairSceneStructure,
+  computeCenteredViewportForElements,
+} from "./scene-element-operations";
 import { useCanvasAutoSave } from "@/hooks/use-canvas-autosave";
 import { useDiagramGenerator } from "../../hooks/use-diagram-generator";
 import { useElementStyleDefaults } from "@/hooks/use-element-style-defaults";
@@ -26,9 +29,13 @@ import {
   getSingleSelectedElement,
   getFloatingToolbarPosition,
 } from "./selection-helper";
+import {
+  whiteboardUiReducer,
+  INITIAL_WHITEBOARD_UI_STATE,
+} from "./whiteboard-ui-reducer";
 import "@excalidraw/excalidraw/index.css";
 import "./whiteboard.css";
-import { useCallback, useEffect, useState } from "react";
+import { SetStateAction, useCallback, useEffect, useReducer, useState } from "react";
 
 const Excalidraw = dynamic(
   async () => (await import("@excalidraw/excalidraw")).Excalidraw,
@@ -41,7 +48,7 @@ const Excalidraw = dynamic(
     ),
   },
 );
-/*This controls which built-in Excalidraw UI actions are available.*/
+
 const UI_OPTIONS = {
   canvasActions: {
     loadScene: false,
@@ -55,11 +62,6 @@ interface WhiteboardProps {
   isSidebarOpen?: boolean;
 }
 
-/**
- * Function: Whiteboard
- * Description: Main canvas workspace rendering the Excalidraw engine, floating context toolbar, and magnetic connectors.
- * Connects to: page.tsx, useCanvasAutoSave, FloatingToolBar.tsx, MagneticConnectorOverlay.tsx
- */
 export function Whiteboard({
   boardId,
   isSidebarOpen = false,
@@ -71,33 +73,26 @@ export function Whiteboard({
     filesRef,
     excalidrawAPIRef,
     scheduleAutoSave,
+    saveThemeChange,
     loadError,
     isLoading,
     retryLoad,
   } = useCanvasAutoSave(boardId);
 
-  const [activeTool, setActiveTool] = useState<string>("selection");
   const [apiReady, setApiReady] = useState<any>(null);
+  const [uiState, dispatchUi] = useReducer(
+    whiteboardUiReducer,
+    INITIAL_WHITEBOARD_UI_STATE,
+  );
 
   const { recordStyleChange, applyToolDefaults } = useElementStyleDefaults(
     boardId,
     apiReady,
   );
-  const [selectedElement, setSelectedElement] = useState<any>(null);
-  const [floatingPos, setFloatingPos] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
-  const [viewport, setViewport] = useState({
-    scrollX: 0,
-    scrollY: 0,
-    zoom: 1,
-  });
-  const [chatMode, setChatMode] = useState<"closed" | "popover" | "sidebar">(
-    "closed",
-  );
-  const [activeSidekick, setActiveSidekick] = useState<string>("general");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+  const setMessages = useCallback((updater: SetStateAction<ChatMessage[]>) => {
+    dispatchUi({ type: "MESSAGES_UPDATED", updater });
+  }, []);
 
   const { isGenerating, handleGenerateDiagram } = useDiagramGenerator(
     excalidrawAPIRef,
@@ -106,9 +101,8 @@ export function Whiteboard({
 
   const { resolvedTheme } = useTheme();
 
-  // Close chat when clicking outside
   useEffect(() => {
-    if (chatMode === "closed") return;
+    if (uiState.chatMode === "closed") return;
     const handleClickOutside = (e: MouseEvent | PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -117,20 +111,20 @@ export function Whiteboard({
       ) {
         return;
       }
-      setChatMode("closed");
+      dispatchUi({ type: "CHAT_MODE_CHANGED", mode: "closed" });
     };
     window.addEventListener("pointerdown", handleClickOutside);
     return () => window.removeEventListener("pointerdown", handleClickOutside);
-  }, [chatMode]);
+  }, [uiState.chatMode]);
 
-  // Turn selected shape into editable text container on double click
   useEffect(() => {
     const onDblClick = () => {
       const api = excalidrawAPIRef.current;
       if (!api) return;
-      const appState = api.getAppState?.();
-      const elements = api.getSceneElements?.() || [];
-      const shape = getSingleSelectedElement(elements, appState);
+      const shape = getSingleSelectedElement(
+        api.getSceneElements?.() || [],
+        api.getAppState?.(),
+      );
       if (shape && ["rectangle", "diamond", "ellipse"].includes(shape.type)) {
         ensureShapeTextContainer(shape, api);
       }
@@ -145,18 +139,24 @@ export function Whiteboard({
       setApiReady((prev: any) => (prev === api ? prev : api));
       try {
         const currentElements = api.getSceneElementsIncludingDeleted?.() || [];
+        const appState = api.getAppState?.();
+        const centeredViewport = computeCenteredViewportForElements(
+          currentElements,
+          appState?.width || (typeof window !== "undefined" ? window.innerWidth : 1280),
+          appState?.height || (typeof window !== "undefined" ? window.innerHeight : 720),
+        );
         if (currentElements.length > 0) {
-          const repaired = repairBindings(currentElements);
-          api.updateScene({ elements: repaired });
+          api.updateScene({
+            elements: repairSceneStructure(currentElements),
+            appState: centeredViewport,
+          });
+        } else {
+          api.updateScene({ appState: centeredViewport });
         }
       } catch {
         // ignore
       }
-      if (
-        filesRef.current &&
-        Object.keys(filesRef.current).length > 0 &&
-        typeof api.addFiles === "function"
-      ) {
+      if (filesRef.current && Object.keys(filesRef.current).length > 0 && typeof api.addFiles === "function") {
         api.addFiles(Object.values(filesRef.current));
       }
     },
@@ -168,17 +168,11 @@ export function Whiteboard({
       const target = resolvedTheme === "dark" ? "dark" : "light";
       if (excalidrawAPIRef.current.getAppState()?.theme !== target) {
         excalidrawAPIRef.current.updateScene({ appState: { theme: target } });
+        void saveThemeChange(target);
       }
     }
-  }, [resolvedTheme, excalidrawAPIRef]);
+  }, [resolvedTheme, excalidrawAPIRef, saveThemeChange]);
 
-  const handleZoomIn = useCallback(() => {
-    if (!excalidrawAPIRef.current) return;
-    const cur = excalidrawAPIRef.current.getAppState()?.zoom?.value ?? 1;
-    excalidrawAPIRef.current.updateScene({
-      appState: { zoom: { value: Math.min(3, cur + 0.1) } },
-    });
-  }, [excalidrawAPIRef]);
   const updateZoom = useCallback(
     (delta: number | null) => {
       const api = excalidrawAPIRef.current;
@@ -186,101 +180,38 @@ export function Whiteboard({
       const current = api.getAppState()?.zoom?.value ?? 1;
       const value =
         delta === null ? 1 : Math.min(3, Math.max(0.1, current + delta));
-      api.updateScene({
-        appState: { zoom: { value } } as any,
-      });
+      api.updateScene({ appState: { zoom: { value } } as any });
     },
     [excalidrawAPIRef],
-  );
-
-  const handleZoomOut = useCallback(() => {
-    if (!excalidrawAPIRef.current) return;
-    const cur = excalidrawAPIRef.current.getAppState()?.zoom?.value ?? 1;
-    excalidrawAPIRef.current.updateScene({
-      appState: { zoom: { value: Math.max(0.1, cur - 0.1) } },
-    });
-  }, [excalidrawAPIRef]);
-
-  const handleResetZoom = useCallback(() => {
-    if (!excalidrawAPIRef.current) return;
-    excalidrawAPIRef.current.updateScene({ appState: { zoom: { value: 1 } } });
-  }, [excalidrawAPIRef]);
-
-  const handleNewChat = useCallback(() => {
-    setMessages([]);
-    setActiveSidekick("general");
-  }, []);
-
-  const handleSendMessage = useCallback((text: string) => {
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        role: "user",
-        content: text,
-        timestamp: new Date(),
-      },
-    ]);
-    setChatMode("sidebar");
-  }, []);
-
-  const updateActiveTool = useCallback((appState: any) => {
-    const toolType = appState?.activeTool?.type;
-    if (toolType) {
-      setActiveTool((prev) => (prev === toolType ? prev : toolType));
-    }
-  }, []);
-
-  const updateViewport = useCallback((appState: any) => {
-    const curZoom = appState?.zoom?.value ?? 1;
-    const curScrollX = appState?.scrollX ?? 0;
-    const curScrollY = appState?.scrollY ?? 0;
-    setViewport((prev) =>
-      prev.scrollX === curScrollX &&
-      prev.scrollY === curScrollY &&
-      prev.zoom === curZoom
-        ? prev
-        : { scrollX: curScrollX, scrollY: curScrollY, zoom: curZoom },
-    );
-  }, []);
-
-  const updateSelectedElement = useCallback(
-    (elements: readonly any[], appState: any) => {
-      const el = getSingleSelectedElement(elements, appState);
-      if (!el) {
-        setSelectedElement(null);
-        setFloatingPos(null);
-        return;
-      }
-
-      const nextPos = getFloatingToolbarPosition(el, appState);
-      setSelectedElement((prev: any) =>
-        prev &&
-        prev.id === el.id &&
-        prev.version === el.version &&
-        prev.x === el.x &&
-        prev.y === el.y &&
-        prev.width === el.width &&
-        prev.height === el.height
-          ? prev
-          : { ...el },
-      );
-      setFloatingPos((prev) =>
-        prev && prev.x === nextPos.x && prev.y === nextPos.y ? prev : nextPos,
-      );
-    },
-    [],
   );
 
   const handleCanvasChange = useCallback(
     (elements: readonly any[], appState: any, files: any) => {
       if (!elements || !Array.isArray(elements)) return;
-      updateActiveTool(appState);
-      updateViewport(appState);
-      updateSelectedElement(elements, appState);
+      if (appState?.activeTool?.type) {
+        dispatchUi({ type: "TOOL_SELECTED", tool: appState.activeTool.type });
+      }
+      dispatchUi({
+        type: "VIEWPORT_CHANGED",
+        viewport: {
+          scrollX: appState?.scrollX ?? 0,
+          scrollY: appState?.scrollY ?? 0,
+          zoom: appState?.zoom?.value ?? 1,
+        },
+      });
+      const el = getSingleSelectedElement(elements, appState);
+      if (el) {
+        dispatchUi({
+          type: "SELECTION_CHANGED",
+          element: el,
+          position: getFloatingToolbarPosition(el, appState),
+        });
+      } else {
+        dispatchUi({ type: "SELECTION_CLEARED" });
+      }
       scheduleAutoSave(elements, appState, files);
     },
-    [updateActiveTool, updateViewport, updateSelectedElement, scheduleAutoSave],
+    [scheduleAutoSave],
   );
 
   if (loadError && !initialData) {
@@ -295,12 +226,7 @@ export function Whiteboard({
           </h3>
           <p className="max-w-sm text-sm text-muted-foreground">{loadError}</p>
         </div>
-        <Button
-          onClick={retryLoad}
-          variant="outline"
-          className="gap-2"
-          disabled={isLoading}
-        >
+        <Button onClick={retryLoad} variant="outline" className="gap-2" disabled={isLoading}>
           <RefreshCw className={`size-4 ${isLoading ? "animate-spin" : ""}`} />
           Retry loading
         </Button>
@@ -320,47 +246,74 @@ export function Whiteboard({
     <div className="relative size-full pt-14 bg-background overflow-hidden">
       <CanvasToolbar
         excalidrawAPI={apiReady}
-        activeTool={activeTool}
+        activeTool={uiState.activeTool}
         isSidebarOpen={isSidebarOpen}
         onSelectTool={(toolId) => {
-          setActiveTool(toolId);
+          dispatchUi({ type: "TOOL_SELECTED", tool: toolId });
           applyToolDefaults(toolId);
         }}
       />
 
       <AIChatPopover
-        isOpen={chatMode === "popover"}
-        activeSidekick={activeSidekick}
-        onSelectSidekick={setActiveSidekick}
-        onOpenSidePanel={() => setChatMode("sidebar")}
-        onClose={() => setChatMode("closed")}
-        onSendMessage={handleSendMessage}
+        isOpen={uiState.chatMode === "popover"}
+        activeSidekick={uiState.activeSidekick}
+        onSelectSidekick={(sidekick) =>
+          dispatchUi({ type: "SIDEKICK_SELECTED", sidekick })
+        }
+        onOpenSidePanel={() =>
+          dispatchUi({ type: "CHAT_MODE_CHANGED", mode: "sidebar" })
+        }
+        onClose={() => dispatchUi({ type: "CHAT_MODE_CHANGED", mode: "closed" })}
+        onSendMessage={(text) =>
+          dispatchUi({
+            type: "MESSAGE_SENT",
+            message: {
+              id: crypto.randomUUID(),
+              role: "user",
+              content: text,
+              timestamp: new Date(),
+            },
+          })
+        }
         onGenerateDiagram={handleGenerateDiagram}
         isGenerating={isGenerating}
       />
 
       <AIChatSidebar
-        isOpen={chatMode === "sidebar"}
-        messages={messages}
-        activeSidekick={activeSidekick}
-        onSelectSidekick={setActiveSidekick}
-        onRestorePopover={() => setChatMode("popover")}
-        onClose={() => setChatMode("closed")}
-        onSendMessage={handleSendMessage}
-        onNewChat={handleNewChat}
+        isOpen={uiState.chatMode === "sidebar"}
+        messages={uiState.messages}
+        activeSidekick={uiState.activeSidekick}
+        onSelectSidekick={(sidekick) =>
+          dispatchUi({ type: "SIDEKICK_SELECTED", sidekick })
+        }
+        onRestorePopover={() =>
+          dispatchUi({ type: "CHAT_MODE_CHANGED", mode: "popover" })
+        }
+        onClose={() => dispatchUi({ type: "CHAT_MODE_CHANGED", mode: "closed" })}
+        onSendMessage={(text) =>
+          dispatchUi({
+            type: "MESSAGE_SENT",
+            message: {
+              id: crypto.randomUUID(),
+              role: "user",
+              content: text,
+              timestamp: new Date(),
+            },
+          })
+        }
+        onNewChat={() => dispatchUi({ type: "CHAT_RESET" })}
         onGenerateDiagram={handleGenerateDiagram}
         isGenerating={isGenerating}
       />
 
       <CanvasBottomBar
-        zoom={Math.round(viewport.zoom * 100)}
+        zoom={Math.round(uiState.viewport.zoom * 100)}
         isSidebarOpen={isSidebarOpen}
-        isRightSidebarOpen={chatMode === "sidebar"}
-        isChatOpen={chatMode !== "closed"}
-        onOpenChat={() => setChatMode("popover")}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onResetZoom={handleResetZoom}
+        isRightSidebarOpen={uiState.chatMode === "sidebar"}
+        isChatOpen={uiState.chatMode !== "closed"}
+        onOpenChat={() =>
+          dispatchUi({ type: "CHAT_MODE_CHANGED", mode: "popover" })
+        }
         onZoomIn={() => updateZoom(0.1)}
         onZoomOut={() => updateZoom(-0.1)}
         onResetZoom={() => updateZoom(null)}
@@ -381,12 +334,11 @@ export function Whiteboard({
         )}
       </div>
 
-      {/* Canvas container: exactly matches Excalidraw viewport */}
       <div className="relative size-full overflow-hidden">
         <MagneticConnectorOverlay
-          selectedElement={selectedElement}
+          selectedElement={uiState.selectedElement}
           excalidrawAPI={apiReady}
-          viewport={viewport}
+          viewport={uiState.viewport}
         />
         <Excalidraw
           theme={resolvedTheme === "dark" ? "dark" : "light"}
@@ -397,16 +349,12 @@ export function Whiteboard({
         />
       </div>
 
-      {/* Floating Toolbar rendered after canvas in DOM with z-50 to guarantee dropdowns appear above magnetic connectors */}
       <FloatingToolBar
-        selectedElement={selectedElement}
-        position={floatingPos}
+        selectedElement={uiState.selectedElement}
+        position={uiState.floatingPos}
         excalidrawAPI={apiReady}
         onStyleChange={recordStyleChange}
-        onClose={() => {
-          setSelectedElement(null);
-          setFloatingPos(null);
-        }}
+        onClose={() => dispatchUi({ type: "SELECTION_CLEARED" })}
       />
     </div>
   );

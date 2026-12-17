@@ -1,34 +1,25 @@
-import { db, users } from "@/db";
-import { currentUser } from "@clerk/nextjs/server";
-import { eq } from "drizzle-orm";
-import { NextRequest, NextResponse } from "next/server";
+/**
+ * File: route.ts
+ * Description: Resolves authenticated user record via stable Clerk identity without querying ownership by mutable email.
+ * Connects to: lib/auth.ts, db/schema.ts
+ */
 
-export async function POST(req: NextRequest) {
+import { currentUser } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
+import { resolveApplicationUser } from "@/lib/auth";
+
+export async function POST() {
   const user = await currentUser();
   const email = user?.primaryEmailAddress?.emailAddress;
 
-  if (user && email) {
-    // Check if user already exists
-    const userData = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, email));
-
-    if (userData.length > 0) {
-      return NextResponse.json(userData[0]);
-    }
-
-    // Insert new user into database
-    const res = await db
-      .insert(users)
-      .values({
-        name: user.fullName ?? "",
-        email: email,
-      })
-      .returning();
-
-    return NextResponse.json(res[0]);
+  if (!user || !email) {
+    return NextResponse.json({ message: "USER not found" }, { status: 401 });
   }
 
-  return NextResponse.json({ message: "USER not found" }, { status: 401 });
+  const dbUser = await resolveApplicationUser(
+    user.id,
+    email,
+    user.fullName ?? "",
+  );
+  return NextResponse.json(dbUser);
 }

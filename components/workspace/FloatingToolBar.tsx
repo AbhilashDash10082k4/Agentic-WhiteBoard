@@ -27,7 +27,10 @@ import { Button } from "@/components/ui/button";
 import { FloatingToolbarOptions } from "./floating-toolbar-options";
 import { FloatingTextOptions } from "./floating-text-options";
 import { ensureShapeTextContainer } from "./text-container-helper";
-import { repairBindings } from "@/lib/canvas/binding-repair";
+import {
+  updateElementStyle,
+  updateElementBindings,
+} from "./scene-element-operations";
 
 interface FloatingToolBarProps {
   selectedElement: any | null;
@@ -46,10 +49,22 @@ const PALETTE_COLORS = [
   "#9c36b5",
 ];
 
+type PopoverPanel = "closed" | "options" | "text" | "stroke" | "fill";
+
+function popoverReducer(
+  state: PopoverPanel,
+  action:
+    | { type: "TOGGLE"; panel: Exclude<PopoverPanel, "closed"> }
+    | { type: "CLOSE" },
+): PopoverPanel {
+  if (action.type === "CLOSE") return "closed";
+  return state === action.panel ? "closed" : action.panel;
+}
+
 /**
  * Function: FloatingToolBar
- * Description: Context toolbar positioned over selected canvas element with stroke, fill, text style popovers, and default style syncing.
- * Connects to: Whiteboard.tsx
+ * Description: Context toolbar positioned over selected canvas element with reducer-managed mutually exclusive popovers.
+ * Connects to: Whiteboard.tsx, scene-element-operations.ts
  */
 export function FloatingToolBar({
   selectedElement,
@@ -58,22 +73,24 @@ export function FloatingToolBar({
   onStyleChange,
   onClose,
 }: FloatingToolBarProps) {
-  const [showOptions, setShowOptions] = React.useState(false);
-  const [showTextOptions, setShowTextOptions] = React.useState(false);
-  const [showColorPicker, setShowColorPicker] = React.useState<
-    "stroke" | "fill" | null
-  >(null);
+  const [activePopover, dispatchPopover] = React.useReducer(
+    popoverReducer,
+    "closed",
+  );
+  const showOptions = activePopover === "options";
+  const showTextOptions = activePopover === "text";
+  const showColorPicker: "stroke" | "fill" | null =
+    activePopover === "stroke" || activePopover === "fill"
+      ? activePopover
+      : null;
 
   if (!selectedElement || !position) return null;
 
   const isLine =
     selectedElement.type === "line" || selectedElement.type === "arrow";
-  const canHaveText = [
-    "text",
-    "rectangle",
-    "diamond",
-    "ellipse",
-  ].includes(selectedElement.type);
+  const canHaveText = ["text", "rectangle", "diamond", "ellipse"].includes(
+    selectedElement.type,
+  );
 
   const getBoundText = (): any | null => {
     if (!excalidrawAPI || !selectedElement) return null;
@@ -92,41 +109,36 @@ export function FloatingToolBar({
   const boundText = getBoundText();
   const currentFontFamily =
     boundText?.fontFamily ?? selectedElement.fontFamily ?? 1;
-  const currentFontSize =
-    boundText?.fontSize ?? selectedElement.fontSize ?? 20;
+  const currentFontSize = boundText?.fontSize ?? selectedElement.fontSize ?? 20;
   const currentTextAlign =
     boundText?.textAlign ?? selectedElement.textAlign ?? "center";
 
   const updateElement = (updates: Record<string, any>) => {
     if (!excalidrawAPI) return;
-    const all = excalidrawAPI.getSceneElementsIncludingDeleted();
     const boundTextId = selectedElement.boundElements?.find(
       (b: any) => b.type === "text",
     )?.id;
 
-    const updated = all.map((el: any) => {
-      if (el.id === selectedElement.id) {
-        return {
-          ...el,
-          ...updates,
-          version: (el.version || 0) + 1,
-          versionNonce: Math.floor(Math.random() * 1000000),
-        };
-      }
-      if (updates.isDeleted && boundTextId && el.id === boundTextId) {
-        return {
-          ...el,
-          isDeleted: true,
-          version: (el.version || 0) + 1,
-          versionNonce: Math.floor(Math.random() * 1000000),
-        };
-      }
-      return el;
-    });
-
-    excalidrawAPI.updateScene({
-      elements: repairBindings(updated),
-    });
+    if (updates.isDeleted) {
+      const all = excalidrawAPI.getSceneElementsIncludingDeleted();
+      const updated = all.map((el: any) => {
+        if (
+          el.id === selectedElement.id ||
+          (boundTextId && el.id === boundTextId)
+        ) {
+          return {
+            ...el,
+            isDeleted: true,
+            version: (el.version || 0) + 1,
+            versionNonce: Math.floor(Math.random() * 1000000),
+          };
+        }
+        return el;
+      });
+      updateElementBindings(excalidrawAPI, updated);
+    } else {
+      updateElementStyle(excalidrawAPI, selectedElement.id, updates);
+    }
 
     onStyleChange?.(selectedElement.type, updates);
   };
@@ -136,20 +148,7 @@ export function FloatingToolBar({
     const all = excalidrawAPI.getSceneElementsIncludingDeleted?.() || [];
 
     if (selectedElement.type === "text") {
-      const updated = all.map((el: any) => {
-        if (el.id === selectedElement.id) {
-          return {
-            ...el,
-            ...updates,
-            version: (el.version || 0) + 1,
-            versionNonce: Math.floor(Math.random() * 2000000000),
-          };
-        }
-        return el;
-      });
-      excalidrawAPI.updateScene({
-        elements: repairBindings(updated),
-      });
+      updateElementStyle(excalidrawAPI, selectedElement.id, updates);
       onStyleChange?.("text", updates);
       return;
     }
@@ -170,29 +169,7 @@ export function FloatingToolBar({
     }
 
     if (targetText) {
-      const currentAll =
-        excalidrawAPI.getSceneElementsIncludingDeleted?.() || [];
-      const updated = currentAll.map((el: any) => {
-        if (el.id === targetText.id) {
-          return {
-            ...el,
-            ...updates,
-            version: (el.version || 0) + 1,
-            versionNonce: Math.floor(Math.random() * 2000000000),
-          };
-        }
-        if (el.id === selectedElement.id) {
-          return {
-            ...el,
-            version: (el.version || 0) + 1,
-            versionNonce: Math.floor(Math.random() * 2000000000),
-          };
-        }
-        return el;
-      });
-      excalidrawAPI.updateScene({
-        elements: repairBindings(updated),
-      });
+      updateElementStyle(excalidrawAPI, targetText.id, updates);
     }
 
     onStyleChange?.(selectedElement.type, updates);
@@ -201,7 +178,7 @@ export function FloatingToolBar({
 
   const handleEditText = async () => {
     await ensureShapeTextContainer(selectedElement, excalidrawAPI);
-    setShowTextOptions(false);
+    dispatchPopover({ type: "CLOSE" });
   };
 
   const handleDuplicate = () => {
@@ -242,10 +219,8 @@ export function FloatingToolBar({
       newItems = [clonedShape, clonedText];
     }
 
-    const updated = repairBindings([...all, ...newItems]);
-    excalidrawAPI.updateScene({
-      elements: updated,
-      appState: { selectedElementIds: { [newShapeId]: true } },
+    updateElementBindings(excalidrawAPI, [...all, ...newItems], {
+      selectedElementIds: { [newShapeId]: true },
     });
   };
 
@@ -261,18 +236,15 @@ export function FloatingToolBar({
     if (!target) return;
     const bText = all.find(
       (el: any) =>
-        el?.type === "text" &&
-        el?.containerId === target.id &&
-        !el?.isDeleted,
+        el?.type === "text" && el?.containerId === target.id && !el?.isDeleted,
     );
     const movedIds = new Set([target.id, ...(bText ? [bText.id] : [])]);
     const rest = all.filter((el: any) => !movedIds.has(el?.id));
-    const updated = repairBindings([
+    updateElementBindings(excalidrawAPI, [
       ...rest,
       target,
       ...(bText ? [bText] : []),
     ]);
-    excalidrawAPI.updateScene({ elements: updated });
   };
 
   const handleSendToBack = () => {
@@ -282,18 +254,15 @@ export function FloatingToolBar({
     if (!target) return;
     const bText = all.find(
       (el: any) =>
-        el?.type === "text" &&
-        el?.containerId === target.id &&
-        !el?.isDeleted,
+        el?.type === "text" && el?.containerId === target.id && !el?.isDeleted,
     );
     const movedIds = new Set([target.id, ...(bText ? [bText.id] : [])]);
     const rest = all.filter((el: any) => !movedIds.has(el?.id));
-    const updated = repairBindings([
+    updateElementBindings(excalidrawAPI, [
       target,
       ...(bText ? [bText] : []),
       ...rest,
     ]);
-    excalidrawAPI.updateScene({ elements: updated });
   };
 
   const renderTypeIcon = () => {
@@ -328,11 +297,7 @@ export function FloatingToolBar({
         {/* Stroke Color Picker */}
         <button
           type="button"
-          onClick={() => {
-            setShowColorPicker(showColorPicker === "stroke" ? null : "stroke");
-            setShowTextOptions(false);
-            setShowOptions(false);
-          }}
+          onClick={() => dispatchPopover({ type: "TOGGLE", panel: "stroke" })}
           className="relative size-7 rounded-lg hover:bg-muted flex flex-col items-center justify-center cursor-pointer"
           title="Stroke Color"
         >
@@ -349,11 +314,7 @@ export function FloatingToolBar({
         {!isLine && (
           <button
             type="button"
-            onClick={() => {
-              setShowColorPicker(showColorPicker === "fill" ? null : "fill");
-              setShowTextOptions(false);
-              setShowOptions(false);
-            }}
+            onClick={() => dispatchPopover({ type: "TOGGLE", panel: "fill" })}
             className="relative size-7 rounded-lg hover:bg-muted flex flex-col items-center justify-center cursor-pointer"
             title="Fill Color"
           >
@@ -377,11 +338,7 @@ export function FloatingToolBar({
           <Button
             variant={showTextOptions ? "secondary" : "ghost"}
             size="icon-xs"
-            onClick={() => {
-              setShowTextOptions((prev) => !prev);
-              setShowColorPicker(null);
-              setShowOptions(false);
-            }}
+            onClick={() => dispatchPopover({ type: "TOGGLE", panel: "text" })}
             className="size-7 rounded-lg text-blue-500 hover:text-blue-600 hover:bg-blue-500/10 cursor-pointer"
             title="Text & Font Style"
           >
@@ -428,11 +385,7 @@ export function FloatingToolBar({
         <Button
           variant={showOptions ? "secondary" : "ghost"}
           size="icon-xs"
-          onClick={() => {
-            setShowOptions(!showOptions);
-            setShowTextOptions(false);
-            setShowColorPicker(null);
-          }}
+          onClick={() => dispatchPopover({ type: "TOGGLE", panel: "options" })}
           className="size-7 rounded-lg cursor-pointer"
           title="More options"
         >
@@ -451,7 +404,7 @@ export function FloatingToolBar({
                 if (showColorPicker === "stroke")
                   updateElement({ strokeColor: c });
                 else updateElement({ backgroundColor: c });
-                setShowColorPicker(null);
+                dispatchPopover({ type: "CLOSE" });
               }}
               style={{ backgroundColor: c }}
               className="size-5 rounded-full border border-black/10 transition-transform hover:scale-125 cursor-pointer"
@@ -462,7 +415,7 @@ export function FloatingToolBar({
             onClick={() => {
               if (showColorPicker === "fill")
                 updateElement({ backgroundColor: "transparent" });
-              setShowColorPicker(null);
+              dispatchPopover({ type: "CLOSE" });
             }}
             className="size-5 rounded-full border border-border/80 bg-muted flex items-center justify-center text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
             title="Transparent"
@@ -480,7 +433,7 @@ export function FloatingToolBar({
           currentTextAlign={currentTextAlign}
           onUpdateTextStyle={handleUpdateTextStyle}
           onEditText={handleEditText}
-          onClose={() => setShowTextOptions(false)}
+          onClose={() => dispatchPopover({ type: "CLOSE" })}
         />
       )}
 
@@ -492,7 +445,7 @@ export function FloatingToolBar({
           onUpdateElement={updateElement}
           onBringToFront={handleBringToFront}
           onSendToBack={handleSendToBack}
-          onClose={() => setShowOptions(false)}
+          onClose={() => dispatchPopover({ type: "CLOSE" })}
         />
       )}
     </div>

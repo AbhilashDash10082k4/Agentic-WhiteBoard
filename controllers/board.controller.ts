@@ -1,19 +1,30 @@
 /**
  * File: board.controller.ts
- * Description: Next.js API controller handling auth guards, request parsing, and standardized HTTP error responses for boards.
- * Connects to: board.service.ts, lib/auth.ts, app/api/board/route.ts, app/api/board/data/route.ts
+ * Description: Next.js API controller authenticating Clerk users once, passing trusted userId to BoardService, and mapping errors to HTTP status codes.
+ * Connects to: board.service.ts, lib/auth.ts, app/api/board/route.ts, app/api/board/data/route.ts, app/api/board/assets/route.ts
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuthUser } from "@/lib/auth";
+import { ForbiddenError, NotFoundError, requireAuthUser } from "@/lib/auth";
 import { boardService, BoardService } from "@/services/board.service";
 
-// Controller controlling request input, auth extraction, and response output
 export class BoardController {
   constructor(private readonly service: BoardService = boardService) {}
 
   private errorResponse(error: unknown, logContext?: string): NextResponse {
     if (logContext) console.error(logContext, error);
+    if (error instanceof ForbiddenError) {
+      return NextResponse.json(
+        { success: false, message: error.message },
+        { status: 403 },
+      );
+    }
+    if (error instanceof NotFoundError) {
+      return NextResponse.json(
+        { success: false, message: error.message },
+        { status: 404 },
+      );
+    }
     if (error instanceof Error && error.message === "OCC_CONFLICT_DETECTED") {
       return NextResponse.json(
         {
@@ -24,23 +35,28 @@ export class BoardController {
         { status: 409 },
       );
     }
+    if (
+      error instanceof Error &&
+      error.message.startsWith("INVALID_CANVAS_PAYLOAD:")
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: error.message.replace("INVALID_CANVAS_PAYLOAD: ", ""),
+        },
+        { status: 400 },
+      );
+    }
+
     const message =
       error instanceof Error ? error.message : "Internal Server Error";
-    const status =
-      message === "Board not found"
-        ? 404
-        : message.startsWith("Unauthorized")
-          ? 403
-          : 500;
-    return NextResponse.json({ success: false, message }, { status });
+    return NextResponse.json({ success: false, message }, { status: 500 });
   }
 
-  // Handle POST /api/board (save / update board)
   async handleSaveBoard(req: NextRequest): Promise<NextResponse> {
     try {
       const auth = await requireAuthUser();
       if (auth.errorResponse) return auth.errorResponse;
-      const { user } = auth;
 
       let body: { name?: string; boardId?: string } = {};
       try {
@@ -50,7 +66,7 @@ export class BoardController {
       }
 
       const savedBoard = await this.service.saveBoard({
-        email: user.email,
+        userId: auth.user.id,
         name: body.name,
         boardId: body.boardId,
       });
@@ -64,35 +80,29 @@ export class BoardController {
     }
   }
 
-  // Handle GET /api/board or GET /api/board?boardId=...
   async handleGetBoard(req: NextRequest): Promise<NextResponse> {
     try {
-      const { searchParams } = new URL(req.url);
       const auth = await requireAuthUser();
       if (auth.errorResponse) return auth.errorResponse;
-      const { user } = auth;
+
+      const { searchParams } = new URL(req.url);
       const boardId = searchParams.get("boardId");
 
-      // Case 1: Specific board requested
       if (boardId) {
-        const board = await this.service.getBoardById(boardId);
+        const board = await this.service.getBoardById(boardId, auth.user.id);
         if (!board) {
           return NextResponse.json(
             { success: false, message: "Board not found" },
             { status: 404 },
           );
         }
-        return NextResponse.json(
-          { success: true, data: board },
-          { status: 200 },
-        );
+        return NextResponse.json({ success: true, data: board }, { status: 200 });
       }
 
-      // Case 2: List all boards for the authenticated user (or starred only)
       const isStarred = searchParams.get("starred") === "true";
       const userBoards = isStarred
-        ? await this.service.getStarredBoards(user.email)
-        : await this.service.getUserBoards(user.email);
+        ? await this.service.getStarredBoards(auth.user.id)
+        : await this.service.getUserBoards(auth.user.id);
       return NextResponse.json(
         { success: true, data: userBoards },
         { status: 200 },
@@ -102,12 +112,10 @@ export class BoardController {
     }
   }
 
-  // Handle DELETE /api/board?boardId=...
   async handleDeleteBoard(req: NextRequest): Promise<NextResponse> {
     try {
       const auth = await requireAuthUser();
       if (auth.errorResponse) return auth.errorResponse;
-      const { user } = auth;
 
       const { searchParams } = new URL(req.url);
       let boardId = searchParams.get("boardId");
@@ -125,7 +133,7 @@ export class BoardController {
         );
       }
 
-      await this.service.deleteBoard(boardId, user.email);
+      await this.service.deleteBoard(boardId, auth.user.id);
       return NextResponse.json(
         { success: true, message: "Board deleted successfully" },
         { status: 200 },
@@ -135,12 +143,10 @@ export class BoardController {
     }
   }
 
-  // Handle PATCH /api/board (rename or toggle star)
   async handlePatchBoard(req: NextRequest): Promise<NextResponse> {
     try {
       const auth = await requireAuthUser();
       if (auth.errorResponse) return auth.errorResponse;
-      const { user } = auth;
 
       const body = await req.json();
       if (!body.boardId) {
@@ -155,14 +161,14 @@ export class BoardController {
         updatedBoard = await this.service.renameBoard(
           body.boardId,
           body.name,
-          user.email,
+          auth.user.id,
         );
       }
       if (typeof body.isStarred === "boolean") {
         updatedBoard = await this.service.toggleStar(
           body.boardId,
           body.isStarred,
-          user.email,
+          auth.user.id,
         );
       }
 
@@ -175,12 +181,10 @@ export class BoardController {
     }
   }
 
-  // Handle POST /api/board/data (save/upsert canvas elements, appState, files)
   async handleSaveBoardData(req: NextRequest): Promise<NextResponse> {
     try {
       const auth = await requireAuthUser();
       if (auth.errorResponse) return auth.errorResponse;
-      const { user } = auth;
 
       const body = await req.json();
       if (!body.boardId) {
@@ -191,11 +195,11 @@ export class BoardController {
       }
 
       const savedData = await this.service.saveBoardData({
-        email: user.email,
+        userId: auth.user.id,
         boardId: body.boardId,
         elements: body.elements,
         appState: body.appState,
-        files: body.files,
+        schemaVersion: body.schemaVersion,
         version: body.version,
       });
 
@@ -211,14 +215,69 @@ export class BoardController {
     }
   }
 
-  // Handle GET /api/board/data?boardId=...
+  // Handle PATCH /api/board/data for explicit theme changes only
+  async handlePatchBoardTheme(req: NextRequest): Promise<NextResponse> {
+    try {
+      const auth = await requireAuthUser();
+      if (auth.errorResponse) return auth.errorResponse;
+
+      const body = await req.json();
+      if (
+        !body.boardId ||
+        (body.theme !== "light" && body.theme !== "dark")
+      ) {
+        return NextResponse.json(
+          { success: false, message: "Valid boardId and theme required" },
+          { status: 400 },
+        );
+      }
+
+      const updated = await this.service.saveBoardTheme(
+        auth.user.id,
+        body.boardId,
+        body.theme,
+      );
+      return NextResponse.json({ success: true, data: updated }, { status: 200 });
+    } catch (error: unknown) {
+      return this.errorResponse(error);
+    }
+  }
+
+  // Handle POST /api/board/assets for separate image/binary file uploads
+  async handleUploadBoardAssets(req: NextRequest): Promise<NextResponse> {
+    try {
+      const auth = await requireAuthUser();
+      if (auth.errorResponse) return auth.errorResponse;
+
+      const body = await req.json();
+      if (!body.boardId || !body.files) {
+        return NextResponse.json(
+          { success: false, message: "boardId and files are required" },
+          { status: 400 },
+        );
+      }
+
+      const uploadedIds = await this.service.saveBoardAssets(
+        auth.user.id,
+        body.boardId,
+        body.files,
+      );
+      return NextResponse.json(
+        { success: true, data: { fileIds: uploadedIds } },
+        { status: 200 },
+      );
+    } catch (error: unknown) {
+      return this.errorResponse(error);
+    }
+  }
+
   async handleGetBoardData(req: NextRequest): Promise<NextResponse> {
     try {
       const auth = await requireAuthUser();
       if (auth.errorResponse) return auth.errorResponse;
+
       const { searchParams } = new URL(req.url);
       const boardId = searchParams.get("boardId");
-
       if (!boardId) {
         return NextResponse.json(
           { success: false, message: "Missing required boardId query param" },
@@ -226,7 +285,10 @@ export class BoardController {
         );
       }
 
-      const data = await this.service.getBoardDataByBoardId(boardId);
+      const data = await this.service.getBoardDataByBoardId(
+        boardId,
+        auth.user.id,
+      );
       return NextResponse.json({ success: true, data }, { status: 200 });
     } catch (error: unknown) {
       return this.errorResponse(error);

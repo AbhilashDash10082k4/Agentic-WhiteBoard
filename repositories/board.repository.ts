@@ -1,33 +1,31 @@
 /**
  * File: board.repository.ts
- * Description: Data access repository handling database operations for boards and board canvas data via Drizzle ORM.
+ * Description: Persistence repository querying boards by stable userId, atomic OCC boardData updates, and separate board assets.
  * Connects to: db/index.ts, db/schema.ts, services/board.service.ts
  */
 
 import {
   db,
   boards,
-  users,
   boardData,
+  boardAssets,
+  boardAssetReferences,
   type NewBoard,
   type Board,
-  type User,
   type BoardData,
 } from "@/db";
-import { eq, desc, sql, and, or, isNull } from "drizzle-orm";
+import { eq, desc, sql, and } from "drizzle-orm";
 
-/**
- * Function: BoardRepository
- * Description: Encapsulates all persistence queries for user boards and canvas state without runtime schema alteration.
- * Connects to: board.service.ts
- */
 export class BoardRepository {
-  // Find user by unique email address
-  async findUserByEmail(email: string): Promise<User | null> {
+  // Verify board ownership using stable numeric userId foreign key
+  async findBoardOwnedByUser(
+    boardId: string,
+    userId: number,
+  ): Promise<Board | null> {
     const records = await db
       .select()
-      .from(users)
-      .where(eq(users.email, email))
+      .from(boards)
+      .where(and(eq(boards.boardId, boardId), eq(boards.userId, userId)))
       .limit(1);
 
     return records[0] ?? null;
@@ -61,14 +59,14 @@ export class BoardRepository {
     return records[0] ?? null;
   }
 
-  // Find all boards owned by user email, ordered by latest edited first
-  async findBoardsByUserEmail(
-    email: string,
+  // Find all boards owned by stable userId, ordered by latest canvas edit first
+  async findBoardsByUserId(
+    userId: number,
     starredOnly = false,
   ): Promise<(Board & { updatedAt?: Date | null })[]> {
     const conditions = starredOnly
-      ? and(eq(boards.createdBy, email), eq(boards.isStarred, true))
-      : eq(boards.createdBy, email);
+      ? and(eq(boards.userId, userId), eq(boards.isStarred, true))
+      : eq(boards.userId, userId);
 
     const records = await db
       .select({
@@ -92,70 +90,49 @@ export class BoardRepository {
     }));
   }
 
-  // Rename board atomically enforcing optional ownership email in single query
+  // Rename board atomically enforcing userId ownership in one query
   async renameBoard(
     boardId: string,
     name: string,
-    ownerEmail?: string,
+    userId: number,
   ): Promise<Board | null> {
-    const condition = ownerEmail
-      ? and(
-          eq(boards.boardId, boardId),
-          or(eq(boards.createdBy, ownerEmail), isNull(boards.createdBy)),
-        )
-      : eq(boards.boardId, boardId);
-
     const updated = await db
       .update(boards)
       .set({ name })
-      .where(condition)
+      .where(and(eq(boards.boardId, boardId), eq(boards.userId, userId)))
       .returning();
     return updated[0] ?? null;
   }
 
-  // Toggle star state atomically enforcing optional ownership email in single query
+  // Toggle star state atomically enforcing userId ownership in one query
   async toggleStar(
     boardId: string,
     isStarred: boolean,
-    ownerEmail?: string,
+    userId: number,
   ): Promise<Board | null> {
-    const condition = ownerEmail
-      ? and(
-          eq(boards.boardId, boardId),
-          or(eq(boards.createdBy, ownerEmail), isNull(boards.createdBy)),
-        )
-      : eq(boards.boardId, boardId);
-
     const updated = await db
       .update(boards)
       .set({ isStarred })
-      .where(condition)
+      .where(and(eq(boards.boardId, boardId), eq(boards.userId, userId)))
       .returning();
     return updated[0] ?? null;
   }
 
-  // Delete board record and associated canvas data atomically enforcing ownership
-  async deleteBoard(boardId: string, ownerEmail?: string): Promise<boolean> {
-    if (ownerEmail) {
-      const board = await this.findBoardById(boardId);
-      if (!board) throw new Error("Board not found");
-      if (board.createdBy && board.createdBy !== ownerEmail) {
-        throw new Error("Unauthorized to delete this board");
-      }
-    }
-    try {
-      await db.delete(boardData).where(eq(boardData.projectId, boardId));
-    } catch {
-      // Ignore if no boardData row
-    }
+  // Delete board and dependent canvas/asset rows enforcing userId ownership
+  async deleteBoard(boardId: string, userId: number): Promise<boolean> {
+    const owned = await this.findBoardOwnedByUser(boardId, userId);
+    if (!owned) return false;
+
+    await db.delete(boardAssets).where(eq(boardAssets.boardId, boardId));
+    await db.delete(boardData).where(eq(boardData.projectId, boardId));
     const deleted = await db
       .delete(boards)
-      .where(eq(boards.boardId, boardId))
+      .where(and(eq(boards.boardId, boardId), eq(boards.userId, userId)))
       .returning();
     return deleted.length > 0;
   }
 
-  // Find canvas elements, appState, and files for a board
+  // Find canvas elements, appState, and legacy files for a board
   async findBoardDataByBoardId(boardId: string): Promise<BoardData | null> {
     const records = await db
       .select()
@@ -166,19 +143,113 @@ export class BoardRepository {
     return records[0] ?? null;
   }
 
-  // Atomic OCC upsert: single conditional UPDATE first, conflict-safe INSERT only when missing
+  // Fetch all known binary file IDs from asset references, legacy assets, and legacy boardData JSON
+  async findKnownFileIds(boardId: string): Promise<Set<string>> {
+    const [refRows, legacyAssetRows, dataRow] = await Promise.all([
+      db
+        .selectDistinct({ fileId: boardAssetReferences.fileId })
+        .from(boardAssetReferences)
+        .where(eq(boardAssetReferences.boardId, boardId)),
+      db
+        .select({ fileId: boardAssets.fileId })
+        .from(boardAssets)
+        .where(eq(boardAssets.boardId, boardId)),
+      this.findBoardDataByBoardId(boardId),
+    ]);
+
+    const ids = new Set<string>([
+      ...refRows.map((r) => r.fileId),
+      ...legacyAssetRows.map((r) => r.fileId),
+    ]);
+    const legacyFiles = dataRow?.files as Record<string, unknown> | null;
+    if (legacyFiles && typeof legacyFiles === "object") {
+      for (const k of Object.keys(legacyFiles)) ids.add(k);
+    }
+    return ids;
+  }
+
+  // Load separately stored binary assets resolved through board references and legacy rows
+  async findBoardAssets(
+    boardId: string,
+  ): Promise<Record<string, { id: string; mimeType: string; dataURL: string; created: number }>> {
+    const [refAssets, directRows] = await Promise.all([
+      db
+        .select({
+          fileId: boardAssetReferences.fileId,
+          mimeType: boardAssets.mimeType,
+          dataUrl: boardAssets.dataUrl,
+          createdAt: boardAssets.createdAt,
+        })
+        .from(boardAssetReferences)
+        .innerJoin(boardAssets, eq(boardAssetReferences.assetId, boardAssets.id))
+        .where(eq(boardAssetReferences.boardId, boardId)),
+      db.select().from(boardAssets).where(eq(boardAssets.boardId, boardId)),
+    ]);
+
+    const map: Record<string, { id: string; mimeType: string; dataURL: string; created: number }> = {};
+    for (const row of directRows) {
+      map[row.fileId] = {
+        id: row.fileId,
+        mimeType: row.mimeType,
+        dataURL: row.dataUrl,
+        created: row.createdAt ? row.createdAt.getTime() : Date.now(),
+      };
+    }
+    for (const row of refAssets) {
+      map[row.fileId] = {
+        id: row.fileId,
+        mimeType: row.mimeType,
+        dataURL: row.dataUrl,
+        created: row.createdAt ? row.createdAt.getTime() : Date.now(),
+      };
+    }
+    return map;
+  }
+
+  // Persist board theme preference independently without touching geometry version/elements
+  async upsertBoardTheme(
+    boardId: string,
+    theme: "light" | "dark",
+  ): Promise<BoardData> {
+    const updated = await db
+      .update(boardData)
+      .set({
+        appState: sql`COALESCE(${boardData.appState}, '{}'::jsonb) || jsonb_build_object('theme', ${theme}::text)`,
+      })
+      .where(eq(boardData.projectId, boardId))
+      .returning();
+
+    if (updated[0]) return updated[0];
+
+    const inserted = await db
+      .insert(boardData)
+      .values({
+        projectId: boardId,
+        appState: { theme },
+        elements: [],
+        version: 1,
+      })
+      .onConflictDoUpdate({
+        target: boardData.projectId,
+        set: {
+          appState: sql`COALESCE(${boardData.appState}, '{}'::jsonb) || jsonb_build_object('theme', ${theme}::text)`,
+        },
+      })
+      .returning();
+
+    return inserted[0];
+  }
+
+  // Atomic OCC upsert: single conditional UPDATE first (merging saved theme), safe INSERT on first creation
   async upsertBoardData(data: {
     projectId: string;
     elements?: unknown;
-    appState?: unknown;
-    files?: unknown;
+    appState?: Record<string, unknown>;
     clientVersion?: number;
-    ensureParentBoard?: () => Promise<void>;
   }): Promise<{ record: BoardData; conflict: boolean }> {
     const setPayload: {
       elements?: unknown;
       appState?: unknown;
-      files?: unknown;
       version: ReturnType<typeof sql<number>>;
       updatedAt: ReturnType<typeof sql<Date>>;
     } = {
@@ -186,8 +257,11 @@ export class BoardRepository {
       updatedAt: sql`NOW()`,
     };
     if (data.elements !== undefined) setPayload.elements = data.elements;
-    if (data.appState !== undefined) setPayload.appState = data.appState;
-    if (data.files !== undefined) setPayload.files = data.files;
+    if (data.appState !== undefined) {
+      // Preserve previously stored theme while updating canvas viewBackgroundColor / gridSize
+      const patchJson = JSON.stringify(data.appState);
+      setPayload.appState = sql`COALESCE(${boardData.appState}, '{}'::jsonb) || ${patchJson}::jsonb`;
+    }
 
     const whereClause =
       data.clientVersion !== undefined
@@ -207,14 +281,9 @@ export class BoardRepository {
       return { record: updated[0], conflict: false };
     }
 
-    // No row returned: either version mismatch (OCC conflict) or first-time save
     const existing = await this.findBoardDataByBoardId(data.projectId);
     if (existing) {
       return { record: existing, conflict: true };
-    }
-
-    if (data.ensureParentBoard) {
-      await data.ensureParentBoard();
     }
 
     const inserted = await db
@@ -223,7 +292,6 @@ export class BoardRepository {
         projectId: data.projectId,
         elements: data.elements ?? null,
         appState: data.appState ?? null,
-        files: data.files ?? null,
         version: 1,
       })
       .onConflictDoNothing({ target: boardData.projectId })

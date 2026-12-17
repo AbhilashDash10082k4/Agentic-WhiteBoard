@@ -1,12 +1,13 @@
 /**
  * File: use-diagram-generator.ts
- * Description: Coordinates AI diagram generation workflow (API + Excalidraw placement) separately from UI state updates.
- * Connects to: ai-canvas-generator.ts, Whiteboard.tsx, /api/ai/generate
+ * Description: XState-driven AI diagram generation hook orchestrating workflow transitions, chat updates, and toast alerts.
+ * Connects to: lib/canvas/diagram-generator-machine.ts, ai-canvas-generator.ts, Whiteboard.tsx, /api/ai/generate
  */
 
 "use client";
 
 import axios from "axios";
+import { createActor } from "xstate";
 import { toast } from "@/hooks/use-toast";
 import { ChatMessage } from "@/components/workspace/ai-chat/ai-chat-types";
 import {
@@ -17,20 +18,21 @@ import {
   convertToElements,
 } from "@/components/workspace/ai-chat/ai-canvas-generator";
 import {
+  createDiagramGeneratorMachine,
+  type GenerateDiagramParams,
+} from "@/lib/canvas/diagram-generator-machine";
+import {
   Dispatch,
   RefObject,
   SetStateAction,
   useCallback,
+  useEffect,
+  useMemo,
+  useRef,
   useState,
 } from "react";
 
-export interface GenerateDiagramParams {
-  diagramType: string;
-  prompt: string;
-  apiKey?: string;
-  provider?: string;
-  credentialId?: string;
-}
+export type { GenerateDiagramParams };
 
 /**
  * Function: runDiagramGenerationWorkflow
@@ -76,69 +78,94 @@ async function runDiagramGenerationWorkflow(
 
 /**
  * Function: useDiagramGenerator
- * Description: React UI hook managing loading state, chat messages, and toast notifications for AI diagram generation.
+ * Description: Subscribes to XState diagramGeneratorMachine exposing isGenerating and handleGenerateDiagram.
  * Connects to: Whiteboard.tsx
  */
 export function useDiagramGenerator(
   excalidrawAPIRef: RefObject<any>,
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>,
 ) {
+  const machine = useMemo(
+    () =>
+      createDiagramGeneratorMachine(
+        async (params) => {
+          const api = excalidrawAPIRef.current;
+          if (!api) throw new Error("Canvas API not ready");
+          return runDiagramGenerationWorkflow(api, params);
+        },
+        {
+          onStart: (params) =>
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                role: "user",
+                content: `Generate ${params.diagramType}: ${params.prompt}`,
+                timestamp: new Date(),
+              },
+            ]),
+          onSuccess: (title) => {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                role: "assistant",
+                content: `Successfully generated ${title} on canvas.`,
+                timestamp: new Date(),
+              },
+            ]);
+            toast({
+              title: "Diagram Generated",
+              description: `Generated ${title} on canvas.`,
+              variant: "success",
+            });
+          },
+          onError: (errorMsg) => {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                role: "assistant",
+                content: `Error: ${errorMsg}`,
+                timestamp: new Date(),
+              },
+            ]);
+            toast({
+              title: "Generation Error",
+              description: errorMsg,
+              variant: "destructive",
+            });
+          },
+        },
+      ),
+    [excalidrawAPIRef, setMessages],
+  );
+
+  const actorRef = useRef<ReturnType<typeof createActor<typeof machine>> | null>(
+    null,
+  );
   const [isGenerating, setIsGenerating] = useState(false);
 
+  useEffect(() => {
+    const actor = createActor(machine);
+    actorRef.current = actor;
+    const sub = actor.subscribe((snap) =>
+      setIsGenerating(snap.matches("generating")),
+    );
+    actor.start();
+    return () => {
+      sub.unsubscribe();
+      actor.stop();
+      if (actorRef.current === actor) actorRef.current = null;
+    };
+  }, [machine]);
+
   const handleGenerateDiagram = useCallback(
-    async (params: GenerateDiagramParams) => {
-      const api = excalidrawAPIRef.current;
-      if (!api) return;
-
-      setIsGenerating(true);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "user",
-          content: `Generate ${params.diagramType}: ${params.prompt}`,
-          timestamp: new Date(),
-        },
-      ]);
-
-      try {
-        const generatedTitle = await runDiagramGenerationWorkflow(api, params);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content: `Successfully generated ${generatedTitle} on canvas.`,
-            timestamp: new Date(),
-          },
-        ]);
-        toast({
-          title: "Diagram Generated",
-          description: `Generated ${generatedTitle} on canvas.`,
-          variant: "success",
-        });
-      } catch (err: any) {
-        const errorMsg =
-          err?.response?.data?.message || err?.message || "Generation failed";
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content: `Error: ${errorMsg}`,
-            timestamp: new Date(),
-          },
-        ]);
-        toast({
-          title: "Generation Error",
-          description: errorMsg,
-          variant: "destructive",
-        });
-      } finally {
-        setIsGenerating(false);
-      }
+    (params: GenerateDiagramParams) => {
+      if (!excalidrawAPIRef.current) return;
+      actorRef.current?.send({ type: "GENERATE", params });
     },
-    [excalidrawAPIRef, setMessages],
+    [excalidrawAPIRef],
   );
 
   return { isGenerating, handleGenerateDiagram };
