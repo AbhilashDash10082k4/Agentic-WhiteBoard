@@ -1,32 +1,68 @@
+/**
+ * File: provider.tsx
+ * Description: Client user context provider isolating Clerk's useUser hook behind isClerkEnabled so static prerenders without ClerkProvider never throw.
+ * Connects to: app/layout.tsx, context/UserContext.ts, components/dashboard/greeting-header.tsx, components/dashboard/recents-section.tsx
+ */
+
 "use client";
+
 import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { useUser } from "@clerk/nextjs";
 import { UserContext } from "@/context/UserContext";
 
-function Provider({ children }: { children: React.ReactNode }) {
-  const { user, isLoaded } = useUser();
-  const [userDetail, setuserDetail] = useState<any>(null);
+interface ClerkUserSyncProps {
+  onProfileChange: (profile: {
+    firstName: string | null;
+    fullName: string | null;
+    isLoaded: boolean;
+  }) => void;
+  onUserSynced: (userDetail: any) => void;
+}
 
-  // Sync authenticated Clerk user to DB
-  const syncUser = async () => {
-    try {
-      const res = await axios.post("/api/user");
-      setuserDetail(res.data);
-    } catch (err) {
-      console.error("Failed to sync user:", err);
-    }
-  };
+function ClerkUserSync({ onProfileChange, onUserSynced }: ClerkUserSyncProps) {
+  const { user, isLoaded } = useUser();
 
   useEffect(() => {
-    // Only sync once Clerk auth session resolves
+    onProfileChange({
+      firstName: user?.firstName ?? null,
+      fullName: user?.fullName ?? null,
+      isLoaded,
+    });
+
     if (isLoaded && user) {
-      syncUser();
+      axios
+        .post("/api/user")
+        .then((res) => onUserSynced(res.data))
+        .catch((err) => console.error("Failed to sync user:", err));
     }
-  }, [user, isLoaded]);
+  }, [user, isLoaded, onProfileChange, onUserSynced]);
+
+  return null;
+}
+
+function Provider({
+  children,
+  isClerkEnabled = false,
+}: {
+  children: React.ReactNode;
+  isClerkEnabled?: boolean;
+}) {
+  const [userDetail, setuserDetail] = useState<any>(null);
+  const [clerkProfile, setClerkProfile] = useState<{
+    firstName: string | null;
+    fullName: string | null;
+    isLoaded: boolean;
+  }>({ firstName: null, fullName: null, isLoaded: false });
 
   return (
-    <UserContext.Provider value={{ userDetail, setuserDetail }}>
+    <UserContext.Provider value={{ userDetail, setuserDetail, clerkProfile }}>
+      {isClerkEnabled && (
+        <ClerkUserSync
+          onProfileChange={setClerkProfile}
+          onUserSynced={setuserDetail}
+        />
+      )}
       <div>{children}</div>
     </UserContext.Provider>
   );

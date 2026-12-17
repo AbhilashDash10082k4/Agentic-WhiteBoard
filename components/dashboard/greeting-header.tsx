@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useUser } from "@clerk/nextjs";
+import { UserContext } from "@/context/UserContext";
 
 // Computes dynamic time-of-day greeting (morning, afternoon, evening)
 function getTimeGreeting(): string {
@@ -12,16 +12,20 @@ function getTimeGreeting(): string {
 }
 
 export function GreetingHeader() {
-  const { user, isLoaded } = useUser();
+  const userCtx = React.useContext(UserContext);
   const [greeting, setGreeting] = React.useState("Good evening");
 
   React.useEffect(() => {
     setGreeting(getTimeGreeting());
   }, []);
 
-  const displayName = isLoaded
-    ? user?.firstName || user?.fullName?.split(" ")[0] || "Friend"
-    : "Friend";
+  const clerkProfile = userCtx?.clerkProfile;
+  const displayName = clerkProfile?.isLoaded
+    ? clerkProfile?.firstName ||
+      clerkProfile?.fullName?.split(" ")[0] ||
+      userCtx?.userDetail?.name?.split(" ")[0] ||
+      "Friend"
+    : userCtx?.userDetail?.name?.split(" ")[0] || "Friend";
 
   return (
     <section className="flex flex-col items-center justify-center pt-8 pb-6 text-center select-none">

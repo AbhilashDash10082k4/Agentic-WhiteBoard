@@ -30,7 +30,7 @@ export default function RootLayout({
       enableSystem
       disableTransitionOnChange
     >
-      <Provider>
+      <Provider isClerkEnabled={isClerkConfigured}>
         {children}
         <Toaster />
       </Provider>

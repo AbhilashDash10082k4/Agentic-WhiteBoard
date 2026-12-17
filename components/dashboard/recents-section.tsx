@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import axios from "axios";
 import { LayoutGrid, List, FolderOpen, Plus, Layout, Loader2, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useUser } from "@clerk/nextjs";
+import { UserContext } from "@/context/UserContext";
 import { type Board } from "@/db";
 import { BoardActionMenu } from "./board-action-menu";
 
@@ -33,12 +33,16 @@ interface RecentsSectionProps {
 
 export function RecentsSection({ starredOnly = false }: RecentsSectionProps) {
   const router = useRouter();
-  const { user } = useUser();
+  const userCtx = React.useContext(UserContext);
   const [viewMode, setViewMode] = React.useState<"list" | "grid">("list");
   const [boards, setBoards] = React.useState<BoardItem[]>([]);
   const [loading, setLoading] = React.useState(true);
 
-  const userName = user?.fullName || user?.firstName || "You";
+  const userName =
+    userCtx?.clerkProfile?.fullName ||
+    userCtx?.clerkProfile?.firstName ||
+    userCtx?.userDetail?.name ||
+    "You";
 
   React.useEffect(() => {
     async function loadBoards() {
