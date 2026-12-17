@@ -1,14 +1,15 @@
+/**
+ * File: proxy.ts
+ * Description: Unconditional Next.js 16 proxy entrypoint wiring Clerk middleware across app and API routes.
+ * Connects to: app/dashboard/layout.tsx, app/workspace/page.tsx, lib/auth.ts
+ */
+
 import { clerkMiddleware } from "@clerk/nextjs/server";
-import { NextResponse } from "next/server";
 
-const isClerkConfigured =
-  !!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
-  !!process.env.CLERK_SECRET_KEY;
+const handler = clerkMiddleware();
 
-// Global Clerk middleware - auth checks handled at resource/page level
-export default isClerkConfigured
-  ? clerkMiddleware()
-  : () => NextResponse.next();
+export const proxy = handler;
+export default handler;
 
 export const config = {
   matcher: [

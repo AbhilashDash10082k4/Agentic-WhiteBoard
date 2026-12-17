@@ -2,11 +2,12 @@ import * as React from "react";
 import { SignUp } from "@clerk/nextjs";
 import { AuthCardLayout } from "@/components/auth/auth-card-layout";
 
-const isClerkConfigured =
-  !!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
-  !!process.env.CLERK_SECRET_KEY;
+export const dynamic = "force-dynamic";
 
 export default function SignUpPage() {
+  const isClerkConfigured = Boolean(
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+  );
   return (
     <AuthCardLayout mode="sign-up">
       {isClerkConfigured && (
