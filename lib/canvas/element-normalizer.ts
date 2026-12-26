@@ -80,7 +80,20 @@ export function sanitizeElement(el: Record<string, any>): Record<string, any> {
     base.endBinding = el.endBinding ?? null;
     base.startArrowhead = el.startArrowhead ?? null;
     base.endArrowhead = el.endArrowhead ?? (el.type === "arrow" ? "arrow" : null);
-    if (typeof el.elbowed === "boolean") base.elbowed = el.elbowed;
+    if (typeof el.elbowed === "boolean") {
+      base.elbowed = el.elbowed;
+      if (el.elbowed) {
+        if (Array.isArray(el.fixedSegments) || el.fixedSegments === null) {
+          base.fixedSegments = el.fixedSegments;
+        }
+        if (typeof el.startIsSpecial === "boolean" || el.startIsSpecial === null) {
+          base.startIsSpecial = el.startIsSpecial;
+        }
+        if (typeof el.endIsSpecial === "boolean" || el.endIsSpecial === null) {
+          base.endIsSpecial = el.endIsSpecial;
+        }
+      }
+    }
   } else if (el.type === "freedraw") {
     base.points = Array.isArray(el.points) && el.points.length > 0 ? el.points : [[0, 0]];
     base.pressures = Array.isArray(el.pressures) ? el.pressures : [];

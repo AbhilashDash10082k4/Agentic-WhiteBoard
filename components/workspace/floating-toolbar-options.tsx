@@ -1,7 +1,7 @@
 /**
  * File: floating-toolbar-options.tsx
- * Description: Popover menu rendering secondary element properties (stroke style, roughness, opacity, layers).
- * Connects to: FloatingToolBar.tsx
+ * Description: Popover menu rendering shape, text, line, and arrow controls (arrow options, sloppiness, stroke width/style, opacity, layers).
+ * Connects to: FloatingToolBar.tsx, floating-arrow-options.tsx
  */
 
 "use client";
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { FloatingArrowOptions } from "./floating-arrow-options";
 
 interface FloatingToolbarOptionsProps {
   selectedElement: any;
@@ -29,8 +30,8 @@ interface FloatingToolbarOptionsProps {
 
 /**
  * Function: FloatingToolbarOptions
- * Description: Renders extended property adjustments including layer controls, opacity, roughness, and stroke styles.
- * Connects to: FloatingToolBar.tsx
+ * Description: Renders context-aware style controls for text, shapes, lines, and arrows matching Excalidraw properties.
+ * Connects to: FloatingToolBar.tsx, floating-arrow-options.tsx
  */
 export function FloatingToolbarOptions({
   selectedElement,
@@ -41,14 +42,21 @@ export function FloatingToolbarOptions({
   onClose,
 }: FloatingToolbarOptionsProps) {
   const isText = selectedElement.type === "text";
+  const isArrow = selectedElement.type === "arrow";
+  const isLinear = isArrow || selectedElement.type === "line";
+
+  const title = isText
+    ? "Text options"
+    : isArrow
+      ? "Arrow options"
+      : isLinear
+        ? "Line options"
+        : "Shape options";
 
   return (
-    <div className="absolute top-12 left-0 z-50 w-72 rounded-2xl border border-border/80 bg-background/98 backdrop-blur-xl p-4 shadow-2xl animate-in fade-in slide-in-from-top-2">
-      {/* Header */}
+    <div className="absolute top-12 left-0 z-50 w-72 max-h-[75vh] overflow-y-auto rounded-2xl border border-border/80 bg-background/98 backdrop-blur-xl p-4 shadow-2xl animate-in fade-in slide-in-from-top-2">
       <div className="flex items-center justify-between pb-3 border-b border-border/60">
-        <span className="text-xs font-bold text-foreground">
-          {isText ? "Text options" : "Shape options"}
-        </span>
+        <span className="text-xs font-bold text-foreground">{title}</span>
         <button
           onClick={onClose}
           className="text-muted-foreground hover:text-foreground cursor-pointer"
@@ -57,7 +65,7 @@ export function FloatingToolbarOptions({
         </button>
       </div>
 
-      {/* Layer Arrangement */}
+      {/* Layers */}
       <div className="grid grid-cols-2 gap-2 my-3">
         <Button
           variant="outline"
@@ -79,7 +87,7 @@ export function FloatingToolbarOptions({
         </Button>
       </div>
 
-      {/* TEXT SPECIFIC CONTROLS */}
+      {/* TEXT CONTROLS */}
       {isText && (
         <div className="flex flex-col gap-3 pt-2 border-t border-border/60">
           <div>
@@ -99,7 +107,7 @@ export function FloatingToolbarOptions({
                     "h-7 rounded-lg text-xs font-medium transition-colors cursor-pointer",
                     selectedElement.fontFamily === f.val
                       ? "bg-background text-foreground shadow-xs font-bold"
-                      : "text-muted-foreground hover:text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {f.label}
@@ -141,7 +149,7 @@ export function FloatingToolbarOptions({
                       "flex-1 h-6 flex items-center justify-center rounded-md cursor-pointer",
                       selectedElement.textAlign === a.val
                         ? "bg-background shadow-xs text-foreground"
-                        : "text-muted-foreground"
+                        : "text-muted-foreground",
                     )}
                   >
                     <a.icon className="size-3" />
@@ -153,9 +161,36 @@ export function FloatingToolbarOptions({
         </div>
       )}
 
-      {/* SHAPE SPECIFIC CONTROLS */}
+      {/* STROKE / SLOPPINESS / ARROW CONTROLS */}
       {!isText && (
         <div className="flex flex-col gap-3 pt-2 border-t border-border/60">
+          <div>
+            <span className="text-[11px] font-semibold text-muted-foreground block mb-1.5">
+              Stroke Width
+            </span>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1">
+              {[
+                { label: "Thin", h: "h-[1.5px]", val: 1 },
+                { label: "Bold", h: "h-[2.5px]", val: 2 },
+                { label: "Extra", h: "h-[4px]", val: 4 },
+              ].map((w) => (
+                <button
+                  key={w.val}
+                  title={w.label}
+                  onClick={() => onUpdateElement({ strokeWidth: w.val })}
+                  className={cn(
+                    "h-7 rounded-lg flex items-center justify-center px-3 cursor-pointer",
+                    (selectedElement.strokeWidth ?? 2) === w.val
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span className={cn("w-5 rounded-full bg-current", w.h)} />
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div>
             <span className="text-[11px] font-semibold text-muted-foreground block mb-1.5">
               Stroke Style
@@ -171,9 +206,9 @@ export function FloatingToolbarOptions({
                   onClick={() => onUpdateElement({ strokeStyle: s.val })}
                   className={cn(
                     "h-7 rounded-lg text-xs font-semibold cursor-pointer",
-                    selectedElement.strokeStyle === s.val
+                    (selectedElement.strokeStyle ?? "solid") === s.val
                       ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {s.label}
@@ -184,26 +219,43 @@ export function FloatingToolbarOptions({
 
           <div>
             <span className="text-[11px] font-semibold text-muted-foreground block mb-1.5">
-              Width
+              Sloppiness
             </span>
-            <select
-              value={selectedElement.strokeWidth || 2}
-              onChange={(e) => onUpdateElement({ strokeWidth: Number(e.target.value) })}
-              className="h-8 w-full rounded-xl border border-border bg-background px-2 text-xs font-medium cursor-pointer"
-            >
-              <option value={1}>1 px — Thin</option>
-              <option value={2}>2 px — Medium</option>
-              <option value={4}>4 px — Bold</option>
-              <option value={8}>8 px — Extra Bold</option>
-            </select>
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1">
+              {[
+                { label: "Architect", val: 0 },
+                { label: "Artist", val: 1 },
+                { label: "Cartoonist", val: 2 },
+              ].map((r) => (
+                <button
+                  key={r.val}
+                  onClick={() => onUpdateElement({ roughness: r.val })}
+                  className={cn(
+                    "h-7 rounded-lg text-[11px] font-medium cursor-pointer",
+                    (selectedElement.roughness ?? 1) === r.val
+                      ? "bg-background text-foreground shadow-xs font-bold"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
           </div>
+
+          {isArrow && (
+            <FloatingArrowOptions
+              selectedElement={selectedElement}
+              onUpdateElement={onUpdateElement}
+            />
+          )}
         </div>
       )}
 
-      {/* Color Palette Dots */}
-      <div className="pt-3 border-t border-border/60">
+      {/* Color Palette */}
+      <div className="pt-3 mt-3 border-t border-border/60">
         <span className="text-[11px] font-semibold text-muted-foreground block mb-1.5">
-          {isText ? "Text color" : "Fill"}
+          {isText ? "Text color" : isLinear ? "Stroke color" : "Fill"}
         </span>
         <div className="flex items-center gap-1.5 flex-wrap">
           {paletteColors.map((c) => (
@@ -211,14 +263,14 @@ export function FloatingToolbarOptions({
               key={c}
               type="button"
               onClick={() => {
-                if (isText) onUpdateElement({ strokeColor: c });
+                if (isText || isLinear) onUpdateElement({ strokeColor: c });
                 else onUpdateElement({ backgroundColor: c, fillStyle: "solid" });
               }}
               style={{ backgroundColor: c }}
               className="size-6 rounded-full border border-black/10 transition-transform hover:scale-125 cursor-pointer"
             />
           ))}
-          {!isText && (
+          {!isText && !isLinear && (
             <button
               type="button"
               onClick={() => onUpdateElement({ backgroundColor: "transparent" })}
@@ -232,7 +284,7 @@ export function FloatingToolbarOptions({
       </div>
 
       {/* Opacity Slider */}
-      <div className="pt-3 border-t border-border/60">
+      <div className="pt-3 mt-3 border-t border-border/60">
         <div className="flex justify-between text-[11px] font-semibold text-muted-foreground mb-1">
           <span>Opacity</span>
           <span>{selectedElement.opacity ?? 100}%</span>
@@ -249,4 +301,3 @@ export function FloatingToolbarOptions({
     </div>
   );
 }
-

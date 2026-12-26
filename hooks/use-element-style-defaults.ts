@@ -16,6 +16,8 @@ export interface ElementStyleRecord {
   strokeStyle?: string;
   roughness?: number;
   roundness?: any;
+  startArrowhead?: string | null;
+  endArrowhead?: string | null;
   fontFamily?: number;
   fontSize?: number;
   textAlign?: string;
@@ -35,6 +37,8 @@ const STYLE_TO_APP_STATE_MAP: Record<keyof ElementStyleRecord, string> = {
   strokeStyle: "currentItemStrokeStyle",
   roughness: "currentItemRoughness",
   roundness: "currentItemRoundness",
+  startArrowhead: "currentItemStartArrowhead",
+  endArrowhead: "currentItemEndArrowhead",
   fontFamily: "currentItemFontFamily",
   fontSize: "currentItemFontSize",
   textAlign: "currentItemTextAlign",
@@ -118,7 +122,16 @@ export function applyStylesToExcalidraw(
   const appStateUpdates: Record<string, any> = {};
   for (const key of STYLE_KEYS) {
     if (styles[key] !== undefined) {
-      appStateUpdates[STYLE_TO_APP_STATE_MAP[key]] = styles[key];
+      if (key === "roundness") {
+        appStateUpdates[STYLE_TO_APP_STATE_MAP[key]] =
+          styles.roundness === null
+            ? "sharp"
+            : typeof styles.roundness === "string"
+              ? styles.roundness
+              : "round";
+      } else {
+        appStateUpdates[STYLE_TO_APP_STATE_MAP[key]] = styles[key];
+      }
     }
   }
 
