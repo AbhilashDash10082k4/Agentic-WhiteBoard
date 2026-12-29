@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import axios from "axios";
+import { HttpError, httpPatch, httpPost } from "@/lib/http/fetch-json";
 import { UserButton } from "@clerk/nextjs";
 import {
   Menu,
@@ -66,16 +66,16 @@ export function WorkspaceHeader({
     setSaveStatus("saving");
 
     try {
-      await axios.patch("/api/board", {
+      await httpPatch("/api/board", {
         boardId,
         name: trimmed,
       });
       setSaveStatus("saved");
       setTimeout(() => setSaveStatus("idle"), 2000);
-    } catch (error: any) {
-      if (error?.response?.status === 404) {
+    } catch (error: unknown) {
+      if (error instanceof HttpError && error.status === 404) {
         try {
-          await axios.post("/api/board", {
+          await httpPost("/api/board", {
             boardId,
             name: trimmed,
           });

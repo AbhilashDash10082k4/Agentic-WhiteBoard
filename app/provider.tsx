@@ -7,7 +7,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import axios from "axios";
+import { httpPost } from "@/lib/http/fetch-json";
 import { useUser } from "@clerk/nextjs";
 import { UserContext } from "@/context/UserContext";
 
@@ -31,9 +31,8 @@ function ClerkUserSync({ onProfileChange, onUserSynced }: ClerkUserSyncProps) {
     });
 
     if (isLoaded && user) {
-      axios
-        .post("/api/user")
-        .then((res) => onUserSynced(res.data))
+      httpPost("/api/user")
+        .then((data) => onUserSynced(data))
         .catch((err) => console.error("Failed to sync user:", err));
     }
   }, [user, isLoaded, onProfileChange, onUserSynced]);

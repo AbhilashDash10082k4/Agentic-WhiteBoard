@@ -15,7 +15,7 @@ export class AssetGcService {
   constructor(private readonly repository: AssetGcRepository = assetGcRepository) {}
 
   async runGarbageCollection(options?: {
-    tenantId?: number;
+    tenantId?: string;
     graceDays?: number;
   }): Promise<MarkAndSweepReport> {
     const graceDays =

@@ -57,6 +57,24 @@ type StyleDefaultsAction =
       updates: ElementStyleRecord;
     };
 
+const GLOBAL_EXCLUDED_KEYS = new Set<keyof ElementStyleRecord>([
+  "roundness",
+  "startArrowhead",
+  "endArrowhead",
+]);
+
+const CURVY_SHAPE_TYPES = new Set(["rectangle", "diamond", "ellipse", "sticky"]);
+
+function stripGlobalExcluded(styles: ElementStyleRecord): ElementStyleRecord {
+  const next: ElementStyleRecord = {};
+  for (const key of STYLE_KEYS) {
+    if (!GLOBAL_EXCLUDED_KEYS.has(key) && styles[key] !== undefined) {
+      next[key] = styles[key];
+    }
+  }
+  return next;
+}
+
 function styleDefaultsReducer(
   state: WorkspaceStyleDefaults,
   action: StyleDefaultsAction,
@@ -66,8 +84,9 @@ function styleDefaultsReducer(
       return action.defaults;
     case "STYLE_RECORDED": {
       const typeKey = action.elementType || "general";
+      const globalUpdates = stripGlobalExcluded(action.updates);
       return {
-        global: { ...state.global, ...action.updates },
+        global: { ...state.global, ...globalUpdates },
         byType: {
           ...state.byType,
           [typeKey]: {
@@ -93,7 +112,7 @@ export function loadStyleDefaults(boardId: string): WorkspaceStyleDefaults {
     if (!raw) return { global: {}, byType: {} };
     const parsed = JSON.parse(raw);
     return {
-      global: parsed?.global || {},
+      global: stripGlobalExcluded(parsed?.global || {}),
       byType: parsed?.byType || {},
     };
   } catch {
@@ -159,9 +178,12 @@ export function useElementStyleDefaults(boardId: string, excalidrawAPI: any) {
 
   useEffect(() => {
     if (!excalidrawAPI) return;
-    if (Object.keys(defaultsRef.current.global).length > 0) {
-      applyStylesToExcalidraw(excalidrawAPI, defaultsRef.current.global);
-    }
+    const initial = {
+      ...stripGlobalExcluded(defaultsRef.current.global),
+      ...(defaultsRef.current.byType.rectangle || {}),
+    };
+    if (initial.roundness === undefined) initial.roundness = "round";
+    applyStylesToExcalidraw(excalidrawAPI, initial);
   }, [excalidrawAPI]);
 
   const recordStyleChange = useCallback(
@@ -186,7 +208,11 @@ export function useElementStyleDefaults(boardId: string, excalidrawAPI: any) {
       saveStyleDefaults(boardId, nextState);
 
       if (excalidrawAPI) {
-        applyStylesToExcalidraw(excalidrawAPI, filtered);
+        const toSync =
+          elementType === "arrow" || elementType === "line"
+            ? stripGlobalExcluded(filtered)
+            : filtered;
+        applyStylesToExcalidraw(excalidrawAPI, toSync);
       }
     },
     [boardId, excalidrawAPI],
@@ -195,10 +221,14 @@ export function useElementStyleDefaults(boardId: string, excalidrawAPI: any) {
   const applyToolDefaults = useCallback(
     (toolType: string) => {
       if (!excalidrawAPI) return;
-      const merged = {
-        ...defaultsRef.current.global,
-        ...(defaultsRef.current.byType[toolType] || {}),
+      const typeDefaults = defaultsRef.current.byType[toolType] || {};
+      const merged: ElementStyleRecord = {
+        ...stripGlobalExcluded(defaultsRef.current.global),
+        ...typeDefaults,
       };
+      if (CURVY_SHAPE_TYPES.has(toolType) && typeDefaults.roundness === undefined) {
+        merged.roundness = "round";
+      }
       if (Object.keys(merged).length > 0) {
         applyStylesToExcalidraw(excalidrawAPI, merged);
       }

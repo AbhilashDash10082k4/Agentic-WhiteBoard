@@ -54,7 +54,6 @@ export interface SafeCredentialMetadata {
 
 export interface SaveCredentialDTO {
   userId: string;
-  userEmail: string;
   provider: string;
   label: string;
   config: CredentialConfig;
@@ -85,8 +84,6 @@ export class CredentialService {
   async saveCredential(dto: SaveCredentialDTO): Promise<SafeCredentialMetadata> {
     const credentialId = crypto.randomUUID();
     const version = 1;
-
-    await this.repository.ensureAuthUser(dto.userId, dto.userEmail);
 
     const { plaintextDek, encryptedDek, kmsKeyId } = await generateKmsDataKey({
       userId: dto.userId,
@@ -147,11 +144,11 @@ export class CredentialService {
     });
   }
 
-  // Retrieve decrypted credential config internally for server-side AI execution only
+  // Retrieve decrypted credential config + stored provider for server-side AI execution only
   async getDecryptedCredential(
     credentialId: string,
     userId: string
-  ): Promise<CredentialConfig> {
+  ): Promise<CredentialConfig & { provider: string }> {
     const record = await this.repository.findCredentialById(credentialId, userId);
     if (!record) {
       throw new Error("Credential not found or unauthorized access.");
@@ -177,7 +174,8 @@ export class CredentialService {
 
       try {
         const configJson = decryptedBuf.toString("utf8");
-        return JSON.parse(configJson) as CredentialConfig;
+        const parsed = JSON.parse(configJson) as CredentialConfig;
+        return { ...parsed, provider: record.provider };
       } finally {
         decryptedBuf.fill(0);
       }

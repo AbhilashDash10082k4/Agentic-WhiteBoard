@@ -18,8 +18,7 @@ participant D as PostgreSQL
     D-->>R: Internal user record
     R-->>B: Protected response
 
-
-```
+```mermaid
 flowchart TD
     A[Next.js Route Handler] --> B[Controller]
     B --> C[Authentication]
@@ -29,4 +28,31 @@ flowchart TD
 
     D --> G[External Services]
     D --> H[Validation / Normalization]
+```
+
+# Application Architecture
+
+```mermaid
+flowchart TD
+    A[Frontend] --> B[API Route]
+    B --> C[Controller]
+    C --> D[Service]
+    D --> E[Repository]
+    E --> F[(PostgreSQL)]
+```
+```mermaid
+flowchart TD
+    A[Open Board] --> B{IndexedDB snapshot exists?}
+    B -->|Yes| C[Render cached snapshot]
+    B -->|No| D[Fetch server snapshot]
+    C --> E[Fetch server version]
+    D --> F[Store snapshot in IndexedDB]
+    E --> G{Versions match?}
+    G -->|Yes| H[Continue editing]
+    G -->|No| I[Reconcile newer server data]
+    I --> F
+    H --> J[Edit canvas]
+    J --> K[Autosave API]
+    K --> L[PostgreSQL]
+    L --> M[Update local snapshot]
 ```

@@ -1,12 +1,12 @@
 /**
  * File: use-canvas-autosave.ts
- * Description: Hook bridging Excalidraw scene snapshots to the XState autosave machine, asset uploads, and theme updates.
- * Connects to: Whiteboard.tsx, lib/canvas/autosave-machine.ts, lib/canvas/element-normalizer.ts, /api/board/data, /api/board/assets
+ * Description: Hook bridging Excalidraw snapshots to XState autosave machine, asset uploads, theme saves, and conflict recovery.
+ * Connects to: Whiteboard.tsx, lib/canvas/autosave-machine.ts, lib/canvas/conflict-merge.ts, /api/board/data, /api/board/assets
  */
 
 "use client";
 
-import axios from "axios";
+import { HttpError, httpGet, httpPatch, httpPost } from "@/lib/http/fetch-json";
 import { createActor } from "xstate";
 import { toast } from "@/hooks/use-toast";
 import {
@@ -38,7 +38,7 @@ interface BoardDataResponse {
 
 /**
  * Function: useCanvasAutoSave
- * Description: Drives board hydration, authoritative immutable snapshot saving via XState, asset uploads, and theme saves.
+ * Description: Drives board hydration, XState autosave + conflict resolution actions, asset upload, and theme saves.
  * Connects to: Whiteboard.tsx
  */
 export function useCanvasAutoSave(boardId: string) {
@@ -59,12 +59,78 @@ export function useCanvasAutoSave(boardId: string) {
       const pendingIds = Object.keys(pending);
       if (pendingIds.length === 0) return;
 
-      const res = await axios.post("/api/board/assets", { boardId, files: pending });
-      if (res.data?.success) {
+      const res = await httpPost<{ success?: boolean }>("/api/board/assets", {
+        boardId,
+        files: pending,
+      });
+      if (res?.success) {
         for (const id of pendingIds) uploadedFileIdsRef.current.add(id);
       }
     },
     [boardId],
+  );
+
+  const fetchBoardFromServer = useCallback(
+    async (id: string) => {
+      const res = await httpGet<{ success?: boolean; data?: BoardDataResponse }>(
+        `/api/board/data?boardId=${id}`,
+      );
+      const payload = res?.data;
+      if (!res?.success || !payload) {
+        return {
+          initialData: null,
+          version: 1,
+          lastSavedSig: "",
+          hydratedFiles: {} as BinaryFiles,
+        };
+      }
+
+      const loadedFiles: BinaryFiles =
+        payload.files && typeof payload.files === "object" ? payload.files : {};
+      filesRef.current = loadedFiles;
+      uploadedFileIdsRef.current = new Set(Object.keys(loadedFiles));
+
+      const sanitized = sanitizeElements(payload.elements, {
+        knownFileIds: uploadedFileIdsRef.current,
+      }) as ExcalidrawElement[];
+      const initialAppState: ExcalidrawInitialDataState["appState"] = {
+        ...sanitizeAppState(payload.appState, true),
+        zoom: { value: 1 as any },
+      };
+      const sig = getCanvasSignature(sanitized, initialAppState, loadedFiles);
+
+      return {
+        initialData: { elements: sanitized, appState: initialAppState, files: loadedFiles },
+        version: payload.version ?? 1,
+        lastSavedSig: sig,
+        hydratedFiles: loadedFiles,
+      };
+    },
+    [],
+  );
+
+  const applySceneToEditor = useCallback(
+    (
+      elements: readonly ExcalidrawElement[],
+      appStatePatch: Record<string, unknown>,
+      files: BinaryFiles,
+    ) => {
+      const api = excalidrawAPIRef.current;
+      if (!api) return;
+      isInitialLoadRef.current = true;
+      const currentAppState = api.getAppState();
+      api.updateScene({
+        elements,
+        appState: { ...currentAppState, ...(appStatePatch as Partial<AppState>) },
+      });
+      if (Object.keys(files).length > 0 && typeof api.addFiles === "function") {
+        api.addFiles(Object.values(files) as BinaryFileData[]);
+      }
+      setTimeout(() => {
+        isInitialLoadRef.current = false;
+      }, 300);
+    },
+    [],
   );
 
   const machine = useMemo(
@@ -73,92 +139,63 @@ export function useCanvasAutoSave(boardId: string) {
         loadBoard: async (id) => {
           isInitialLoadRef.current = true;
           try {
-            const res = await axios.get<{ success?: boolean; data?: BoardDataResponse }>(
-              `/api/board/data?boardId=${id}`,
-            );
-            const payload = res.data?.data;
-            if (!res.data?.success || !payload) {
-              return {
-                initialData: null,
-                version: 1,
-                lastSavedSig: "",
-                hydratedFiles: {},
-              };
+            const loaded = await fetchBoardFromServer(id);
+            if (loaded.initialData && excalidrawAPIRef.current) {
+              applySceneToEditor(
+                (loaded.initialData.elements || []) as ExcalidrawElement[],
+                (loaded.initialData.appState || {}) as Record<string, unknown>,
+                loaded.hydratedFiles,
+              );
             }
-
-            const loadedFiles: BinaryFiles =
-              payload.files && typeof payload.files === "object" ? payload.files : {};
-            filesRef.current = loadedFiles;
-            uploadedFileIdsRef.current = new Set(Object.keys(loadedFiles));
-
-            const sanitized = sanitizeElements(payload.elements, {
-              knownFileIds: uploadedFileIdsRef.current,
-            }) as ExcalidrawElement[];
-            const initialAppState: ExcalidrawInitialDataState["appState"] = {
-              ...sanitizeAppState(payload.appState, true),
-              zoom: { value: 1 as any },
-            };
-            const sig = getCanvasSignature(sanitized, initialAppState, loadedFiles);
-
-            if (excalidrawAPIRef.current) {
-              const currentAppState = excalidrawAPIRef.current.getAppState();
-              excalidrawAPIRef.current.updateScene({
-                elements: sanitized,
-                appState: { ...currentAppState, ...(initialAppState as Partial<AppState>) },
-              });
-              if (Object.keys(loadedFiles).length > 0 && typeof excalidrawAPIRef.current.addFiles === "function") {
-                excalidrawAPIRef.current.addFiles(Object.values(loadedFiles) as BinaryFileData[]);
-              }
-            }
-
-            return {
-              initialData: { elements: sanitized, appState: initialAppState, files: loadedFiles },
-              version: payload.version ?? 1,
-              lastSavedSig: sig,
-              hydratedFiles: loadedFiles,
-            };
+            return loaded;
           } finally {
             setTimeout(() => {
               isInitialLoadRef.current = false;
-            }, 1000);
+            }, 150);
           }
         },
+        onApplyResolvedScene: applySceneToEditor,
         saveSnapshot: async ({ snapshot, version }) => {
           await uploadMissingAssets(snapshot.files);
-          const res = await axios
-            .post<{ success?: boolean; data?: BoardDataResponse }>("/api/board/data", {
+          const res = await httpPost<{ success?: boolean; data?: BoardDataResponse }>(
+            "/api/board/data",
+            {
               boardId,
               schemaVersion: 2,
               version,
               elements: snapshot.elements,
               appState: snapshot.appState,
-            })
-            .catch((err: unknown) => {
-              const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-              throw Object.assign(
-                new Error(
-                  status === 409
-                    ? "Newer version on server."
-                    : "Could not auto-save canvas changes.",
-                ),
-                { isConflict: status === 409 },
-              );
-            });
+            },
+          ).catch((err: unknown) => {
+            const status = err instanceof HttpError ? err.status : undefined;
+            throw Object.assign(
+              new Error(
+                status === 409
+                  ? "Newer version on server."
+                  : "Could not auto-save canvas changes.",
+              ),
+              { isConflict: status === 409 },
+            );
+          });
 
           filesRef.current = snapshot.files;
           return {
-            version: res.data?.data?.version ?? version + 1,
+            version: res?.data?.version ?? version + 1,
             savedSig: snapshot.signature,
             savedFiles: snapshot.files,
           };
         },
         onConflict: () =>
-          toast({ title: "Sync Conflict", description: "Newer version on server.", variant: "destructive" }),
+          toast({
+            title: "Sync Conflict",
+            description: "Another version exists on server. Choose how to resolve.",
+            variant: "destructive",
+          }),
         onSaveError: (msg) =>
           toast({ title: "Save failed", description: msg, variant: "destructive" }),
         onLoadError: (msg) => toast({ title: "Failed to load board", description: msg }),
       }),
-    [boardId, uploadMissingAssets],
+    [applySceneToEditor, boardId, fetchBoardFromServer, uploadMissingAssets],
   );
 
   const actorRef = useRef<ReturnType<typeof createActor<typeof machine>> | null>(
@@ -167,10 +204,14 @@ export function useCanvasAutoSave(boardId: string) {
   const [machineView, setMachineView] = useState<{
     isLoading: boolean;
     loadError: string | null;
+    isInConflict: boolean;
+    isFetchingConflict: boolean;
     context: AutosaveContext;
   }>(() => ({
     isLoading: true,
     loadError: null,
+    isInConflict: false,
+    isFetchingConflict: false,
     context: {
       boardId,
       initialData: null,
@@ -179,6 +220,7 @@ export function useCanvasAutoSave(boardId: string) {
       lastSavedSig: "",
       latestSnapshot: null,
       activeRequestSig: null,
+      conflictData: null,
       errorMessage: null,
       saveStatus: "idle",
     },
@@ -191,19 +233,47 @@ export function useCanvasAutoSave(boardId: string) {
       setMachineView({
         isLoading: snap.matches("loading"),
         loadError: snap.matches("loadError") ? snap.context.errorMessage : null,
+        isInConflict: snap.matches("conflict"),
+        isFetchingConflict: snap.matches({ conflict: "loadingServer" }),
         context: snap.context,
       });
       if (snap.matches("clean") && snap.context.saveStatus === "saved") {
         setTimeout(() => actor.send({ type: "RESET_STATUS" }), 2500);
       }
     });
+    const flushPendingBeforeUnload = () => {
+      const ctx = actor.getSnapshot().context;
+      const pending = ctx.latestSnapshot;
+      if (
+        !boardId ||
+        !pending ||
+        pending.signature === ctx.lastSavedSig ||
+        actor.getSnapshot().matches("conflict")
+      ) {
+        return;
+      }
+      void httpPost(
+        "/api/board/data",
+        {
+          boardId,
+          schemaVersion: 2,
+          version: ctx.version,
+          elements: pending.elements,
+          appState: pending.appState,
+        },
+        { keepalive: true },
+      ).catch(() => {});
+    };
+
+    window.addEventListener("pagehide", flushPendingBeforeUnload);
     actor.start();
     return () => {
+      window.removeEventListener("pagehide", flushPendingBeforeUnload);
       sub.unsubscribe();
       actor.stop();
       if (actorRef.current === actor) actorRef.current = null;
     };
-  }, [machine]);
+  }, [boardId, machine]);
 
   const scheduleAutoSave = useCallback(
     (
@@ -212,7 +282,6 @@ export function useCanvasAutoSave(boardId: string) {
       files: BinaryFiles,
     ) => {
       if (isInitialLoadRef.current || !boardId || !actorRef.current) return;
-      // Single authoritative file source from live Excalidraw scene; never merge older snapshot maps
       const authoritativeFiles =
         excalidrawAPIRef.current?.getFiles?.() ?? files ?? {};
       const snapshot = createImmutableCanvasSnapshot(
@@ -229,7 +298,7 @@ export function useCanvasAutoSave(boardId: string) {
     async (theme: "light" | "dark") => {
       if (!boardId || isInitialLoadRef.current) return;
       try {
-        await axios.patch("/api/board/data", { boardId, theme });
+        await httpPatch("/api/board/data", { boardId, theme });
       } catch (err) {
         console.error("[useCanvasAutoSave] Theme save failed:", err);
       }
@@ -237,15 +306,31 @@ export function useCanvasAutoSave(boardId: string) {
     [boardId],
   );
 
-  const retryLoad = useCallback(() => {
-    actorRef.current?.send({ type: "RETRY" });
-  }, []);
+  const retryLoad = useCallback(() => actorRef.current?.send({ type: "RETRY" }), []);
+  const resolveKeepLocal = useCallback(
+    () => actorRef.current?.send({ type: "RESOLVE_KEEP_LOCAL" }),
+    [],
+  );
+  const resolveUseServer = useCallback(
+    () => actorRef.current?.send({ type: "RESOLVE_USE_SERVER" }),
+    [],
+  );
+  const resolveMerge = useCallback(
+    () => actorRef.current?.send({ type: "RESOLVE_MERGE" }),
+    [],
+  );
 
   return {
     mounted: !machineView.isLoading,
     isLoading: machineView.isLoading,
     loadError: machineView.loadError,
+    isInConflict: machineView.isInConflict,
+    isFetchingConflict: machineView.isFetchingConflict,
+    conflictSummary: machineView.context.conflictData?.summary ?? null,
     retryLoad,
+    resolveKeepLocal,
+    resolveUseServer,
+    resolveMerge,
     initialData: machineView.context.initialData,
     saveStatus: machineView.context.saveStatus,
     filesRef,

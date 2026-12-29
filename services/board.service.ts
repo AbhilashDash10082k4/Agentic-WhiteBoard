@@ -25,13 +25,13 @@ import {
 } from "@/lib/canvas/element-normalizer";
 
 export interface CreateBoardDTO {
-  userId: number;
+  userId: string;
   name?: string;
   boardId?: string;
 }
 
 export interface SaveBoardDataDTO {
-  userId: number;
+  userId: string;
   boardId: string;
   elements?: unknown;
   appState?: unknown;
@@ -48,7 +48,7 @@ export class BoardService {
   // Ensure existing board belongs to userId, or create when brand new
   private async ensureBoardOwnedOrCreate(
     boardId: string,
-    userId: number,
+    userId: string,
     defaultName = "Untitled",
   ): Promise<Board> {
     const owned = await this.repository.findBoardOwnedByUser(boardId, userId);
@@ -73,7 +73,7 @@ export class BoardService {
   // Enforce strict userId ownership for existing-board reads and mutations
   private async requireOwnedBoard(
     boardId: string,
-    userId: number,
+    userId: string,
   ): Promise<Board> {
     const owned = await this.repository.findBoardOwnedByUser(boardId, userId);
     if (owned) return owned;
@@ -91,7 +91,7 @@ export class BoardService {
   }
 
   // Retrieve single board only if owned by userId (retains service boundary)
-  async getBoardById(boardId: string, userId: number): Promise<Board | null> {
+  async getBoardById(boardId: string, userId: string): Promise<Board | null> {
     if (!boardId) return null;
     const owned = await this.repository.findBoardOwnedByUser(boardId, userId);
     if (owned) return owned;
@@ -103,13 +103,13 @@ export class BoardService {
   }
 
   async getUserBoards(
-    userId: number,
+    userId: string,
   ): Promise<(Board & { updatedAt?: Date | null })[]> {
     return this.repository.findBoardsByUserId(userId, false);
   }
 
   async getStarredBoards(
-    userId: number,
+    userId: string,
   ): Promise<(Board & { updatedAt?: Date | null })[]> {
     return this.repository.findBoardsByUserId(userId, true);
   }
@@ -117,7 +117,7 @@ export class BoardService {
   async renameBoard(
     boardId: string,
     name: string,
-    userId: number,
+    userId: string,
   ): Promise<Board> {
     const updated = await this.repository.renameBoard(
       boardId,
@@ -132,7 +132,7 @@ export class BoardService {
   async toggleStar(
     boardId: string,
     isStarred: boolean,
-    userId: number,
+    userId: string,
   ): Promise<Board> {
     const updated = await this.repository.toggleStar(
       boardId,
@@ -144,7 +144,7 @@ export class BoardService {
     throw new Error("Failed to update star");
   }
 
-  async deleteBoard(boardId: string, userId: number): Promise<boolean> {
+  async deleteBoard(boardId: string, userId: string): Promise<boolean> {
     await this.requireOwnedBoard(boardId, userId);
     return this.repository.deleteBoard(boardId, userId);
   }
@@ -205,7 +205,7 @@ export class BoardService {
 
   // Upload image/binary assets with tenant-scoped sha256 deduplication
   async saveBoardAssets(
-    userId: number,
+    userId: string,
     boardId: string,
     files: unknown,
   ): Promise<string[]> {
@@ -221,7 +221,7 @@ export class BoardService {
 
   // Persist theme preference only when changed
   async saveBoardTheme(
-    userId: number,
+    userId: string,
     boardId: string,
     theme: "light" | "dark",
   ): Promise<BoardData> {
@@ -233,7 +233,7 @@ export class BoardService {
   // Load board canvas data and merge separately stored binary assets
   async getBoardDataByBoardId(
     boardId: string,
-    userId: number,
+    userId: string,
   ): Promise<(BoardData & { files: Record<string, unknown> }) | null> {
     if (!boardId) return null;
     const owned = await this.repository.findBoardOwnedByUser(boardId, userId);

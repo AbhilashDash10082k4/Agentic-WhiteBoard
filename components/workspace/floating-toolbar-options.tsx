@@ -243,6 +243,38 @@ export function FloatingToolbarOptions({
             </div>
           </div>
 
+          {!isLinear && (
+            <div>
+              <span className="text-[11px] font-semibold text-muted-foreground block mb-1.5">
+                Edges
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted/60 p-1">
+                {[
+                  { label: "Sharp", isRound: false, val: null },
+                  { label: "Round", isRound: true, val: { type: 3 } },
+                ].map((edge) => {
+                  const active = edge.isRound
+                    ? selectedElement.roundness !== null
+                    : selectedElement.roundness === null;
+                  return (
+                    <button
+                      key={edge.label}
+                      onClick={() => onUpdateElement({ roundness: edge.val })}
+                      className={cn(
+                        "h-7 rounded-lg text-[11px] font-medium cursor-pointer",
+                        active
+                          ? "bg-background text-foreground shadow-xs font-bold"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {edge.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {isArrow && (
             <FloatingArrowOptions
               selectedElement={selectedElement}

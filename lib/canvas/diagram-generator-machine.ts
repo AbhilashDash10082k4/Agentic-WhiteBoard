@@ -5,6 +5,21 @@
  */
 
 import { setup, assign, fromPromise } from "xstate";
+import { HttpError } from "@/lib/http/fetch-json";
+
+function extractDiagramError(err: unknown): string {
+  if (err instanceof HttpError) {
+    const payload =
+      err.data && typeof err.data === "object"
+        ? (err.data as { message?: string; code?: string; correlationId?: string })
+        : undefined;
+    const msg = payload?.message || err.message || "AI generation failed.";
+    const ref = payload?.correlationId ? `ref:${payload.correlationId.slice(0, 8)}` : undefined;
+    const meta = [payload?.code, ref].filter(Boolean).join(", ");
+    return meta ? `[${meta}] ${msg}` : msg;
+  }
+  return err instanceof Error ? err.message : "Unknown generation error.";
+}
 
 export interface GenerateDiagramParams {
   diagramType: string;
@@ -65,9 +80,7 @@ export function createDiagramGeneratorMachine(
         };
       }),
       recordError: assign(({ event }) => {
-        const err = (event as { error?: unknown }).error;
-        const message =
-          err instanceof Error ? err.message : "Generation failed";
+        const message = extractDiagramError((event as { error?: unknown }).error);
         callbacks.onError?.(message);
         return { pendingParams: null, errorMessage: message };
       }),

@@ -54,7 +54,7 @@ export class CredentialController {
       if (auth.errorResponse) return auth.errorResponse;
 
       const credentials = await this.service.listUserCredentials(
-        auth.user.userUuid,
+        auth.user.id,
       );
       return NextResponse.json(
         { success: true, data: credentials },
@@ -99,8 +99,7 @@ export class CredentialController {
       }
 
       const safeMetadata = await this.service.saveCredential({
-        userId: auth.user.userUuid,
-        userEmail: auth.user.email,
+        userId: auth.user.id,
         provider: parsed.data.provider,
         label: parsed.data.label,
         config: {
@@ -165,7 +164,7 @@ export class CredentialController {
 
       const updated = await this.service.updateCredential({
         credentialId: idParsed.data,
-        userId: auth.user.userUuid,
+        userId: auth.user.id,
         label: parsed.data.label,
         config: parsed.data.apiKey
           ? {
@@ -206,7 +205,7 @@ export class CredentialController {
 
       const success = await this.service.deleteCredential(
         idParsed.data,
-        auth.user.userUuid,
+        auth.user.id,
       );
       if (!success) {
         return NextResponse.json(

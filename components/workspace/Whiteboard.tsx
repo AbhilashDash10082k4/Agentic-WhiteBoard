@@ -14,6 +14,8 @@ import { CanvasToolbar } from "@/components/workspace/canvas-toolbar";
 import { CanvasBottomBar } from "@/components/workspace/canvas-bottom-bar";
 import { FloatingToolBar } from "@/components/workspace/FloatingToolBar";
 import { MagneticConnectorOverlay } from "@/components/workspace/magnetic-connector-overlay";
+import { StickyNotePlacementOverlay } from "@/components/workspace/sticky-note-overlay";
+import { ConflictResolutionDialog } from "@/components/workspace/conflict-resolution-dialog";
 import { AIChatPopover } from "@/components/workspace/ai-chat/ai-chat-popover";
 import { AIChatSidebar } from "@/components/workspace/ai-chat/ai-chat-sidebar";
 import { ChatMessage } from "@/components/workspace/ai-chat/ai-chat-types";
@@ -35,7 +37,7 @@ import {
 } from "./whiteboard-ui-reducer";
 import "@excalidraw/excalidraw/index.css";
 import "./whiteboard.css";
-import { SetStateAction, useCallback, useEffect, useReducer, useState } from "react";
+import { SetStateAction, useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 const Excalidraw = dynamic(
   async () => (await import("@excalidraw/excalidraw")).Excalidraw,
@@ -76,7 +78,13 @@ export function Whiteboard({
     saveThemeChange,
     loadError,
     isLoading,
+    isInConflict,
+    isFetchingConflict,
+    conflictSummary,
     retryLoad,
+    resolveKeepLocal,
+    resolveUseServer,
+    resolveMerge,
   } = useCanvasAutoSave(boardId);
 
   const [apiReady, setApiReady] = useState<any>(null);
@@ -85,10 +93,12 @@ export function Whiteboard({
     INITIAL_WHITEBOARD_UI_STATE,
   );
 
-  const { recordStyleChange, applyToolDefaults } = useElementStyleDefaults(
+  const { recordStyleChange, applyToolDefaults, getDefaultsForType } = useElementStyleDefaults(
     boardId,
     apiReady,
   );
+  const isStickyToolRef = useRef(false);
+  isStickyToolRef.current = uiState.activeTool === "sticky";
 
   const setMessages = useCallback((updater: SetStateAction<ChatMessage[]>) => {
     dispatchUi({ type: "MESSAGES_UPDATED", updater });
@@ -137,41 +147,51 @@ export function Whiteboard({
     (api: any) => {
       excalidrawAPIRef.current = api;
       setApiReady((prev: any) => (prev === api ? prev : api));
-      try {
-        const currentElements = api.getSceneElementsIncludingDeleted?.() || [];
-        const appState = api.getAppState?.();
-        const centeredViewport = computeCenteredViewportForElements(
-          currentElements,
-          appState?.width || (typeof window !== "undefined" ? window.innerWidth : 1280),
-          appState?.height || (typeof window !== "undefined" ? window.innerHeight : 720),
-        );
-        if (currentElements.length > 0) {
-          api.updateScene({
-            elements: repairSceneStructure(currentElements),
-            appState: centeredViewport,
-          });
-        } else {
-          api.updateScene({ appState: centeredViewport });
-        }
-      } catch {
-        // ignore
-      }
-      if (filesRef.current && Object.keys(filesRef.current).length > 0 && typeof api.addFiles === "function") {
-        api.addFiles(Object.values(filesRef.current));
-      }
     },
-    [excalidrawAPIRef, filesRef],
+    [excalidrawAPIRef],
   );
 
+  // Run initial viewport centering, structure check, and file hydration after Excalidraw mounts
   useEffect(() => {
-    if (excalidrawAPIRef.current && resolvedTheme) {
+    if (!apiReady) return;
+    try {
+      const currentElements =
+        apiReady.getSceneElementsIncludingDeleted?.() || [];
+      const appState = apiReady.getAppState?.();
+      const centeredViewport = computeCenteredViewportForElements(
+        currentElements,
+        appState?.width || (typeof window !== "undefined" ? window.innerWidth : 1280),
+        appState?.height || (typeof window !== "undefined" ? window.innerHeight : 720),
+      );
+      if (currentElements.length > 0) {
+        apiReady.updateScene({
+          elements: repairSceneStructure(currentElements),
+          appState: centeredViewport,
+        });
+      } else {
+        apiReady.updateScene({ appState: centeredViewport });
+      }
+    } catch {
+      // ignore
+    }
+    if (
+      filesRef.current &&
+      Object.keys(filesRef.current).length > 0 &&
+      typeof apiReady.addFiles === "function"
+    ) {
+      apiReady.addFiles(Object.values(filesRef.current));
+    }
+  }, [apiReady, filesRef]);
+
+  useEffect(() => {
+    if (apiReady && resolvedTheme) {
       const target = resolvedTheme === "dark" ? "dark" : "light";
-      if (excalidrawAPIRef.current.getAppState()?.theme !== target) {
-        excalidrawAPIRef.current.updateScene({ appState: { theme: target } });
+      if (apiReady.getAppState()?.theme !== target) {
+        apiReady.updateScene({ appState: { theme: target } });
         void saveThemeChange(target);
       }
     }
-  }, [resolvedTheme, excalidrawAPIRef, saveThemeChange]);
+  }, [apiReady, resolvedTheme, saveThemeChange]);
 
   const updateZoom = useCallback(
     (delta: number | null) => {
@@ -188,7 +208,7 @@ export function Whiteboard({
   const handleCanvasChange = useCallback(
     (elements: readonly any[], appState: any, files: any) => {
       if (!elements || !Array.isArray(elements)) return;
-      if (appState?.activeTool?.type) {
+      if (appState?.activeTool?.type && !(isStickyToolRef.current && appState.activeTool.type === "selection")) {
         dispatchUi({ type: "TOOL_SELECTED", tool: appState.activeTool.type });
       }
       dispatchUi({
@@ -250,7 +270,7 @@ export function Whiteboard({
         isSidebarOpen={isSidebarOpen}
         onSelectTool={(toolId) => {
           dispatchUi({ type: "TOOL_SELECTED", tool: toolId });
-          applyToolDefaults(toolId);
+          if (toolId !== "sticky") applyToolDefaults(toolId);
         }}
       />
 
@@ -340,6 +360,18 @@ export function Whiteboard({
           excalidrawAPI={apiReady}
           viewport={uiState.viewport}
         />
+        <StickyNotePlacementOverlay
+          active={uiState.activeTool === "sticky"}
+          excalidrawAPI={apiReady}
+          viewport={uiState.viewport}
+          theme={resolvedTheme === "dark" ? "dark" : "light"}
+          styleDefaults={getDefaultsForType("sticky")}
+          onActivate={() => {
+            dispatchUi({ type: "TOOL_SELECTED", tool: "sticky" });
+            apiReady?.setActiveTool?.({ type: "selection" });
+          }}
+          onDone={() => dispatchUi({ type: "TOOL_SELECTED", tool: "selection" })}
+        />
         <Excalidraw
           theme={resolvedTheme === "dark" ? "dark" : "light"}
           initialData={initialData}
@@ -353,9 +385,24 @@ export function Whiteboard({
         selectedElement={uiState.selectedElement}
         position={uiState.floatingPos}
         excalidrawAPI={apiReady}
-        onStyleChange={recordStyleChange}
+        onStyleChange={(elType, updates) =>
+          recordStyleChange(
+            uiState.selectedElement?.customData?.stickyNote ? "sticky" : elType,
+            updates,
+          )
+        }
         onClose={() => dispatchUi({ type: "SELECTION_CLEARED" })}
       />
+
+      {isInConflict && (
+        <ConflictResolutionDialog
+          conflict={conflictSummary}
+          isFetchingServer={isFetchingConflict}
+          onMerge={resolveMerge}
+          onKeepLocal={resolveKeepLocal}
+          onUseServer={resolveUseServer}
+        />
+      )}
     </div>
   );
 }

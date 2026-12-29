@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import axios from "axios";
+import { httpGet } from "@/lib/http/fetch-json";
 import { LayoutGrid, List, FolderOpen, Plus, Layout, Loader2, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { UserContext } from "@/context/UserContext";
@@ -48,9 +48,9 @@ export function RecentsSection({ starredOnly = false }: RecentsSectionProps) {
     async function loadBoards() {
       try {
         const url = starredOnly ? "/api/board?starred=true" : "/api/board";
-        const res = await axios.get(url);
-        if (res.data?.success && Array.isArray(res.data.data)) {
-          setBoards(res.data.data);
+        const res = await httpGet<{ success?: boolean; data?: BoardItem[] }>(url);
+        if (res?.success && Array.isArray(res.data)) {
+          setBoards(res.data);
         }
       } catch (err) {
         console.error("Failed to fetch boards:", err);

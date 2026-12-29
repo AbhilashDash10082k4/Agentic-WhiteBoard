@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import axios from "axios";
+import { httpPost } from "@/lib/http/fetch-json";
 import {
   GraduationCap, Network, Presentation, HardDrive, MessageSquare,
   PenTool, GitBranch, Monitor, Smartphone, Sparkles, Wand2,
@@ -65,7 +65,7 @@ export function AIChatOptionsPanel({
   const handleSaveVault = async () => {
     if (!apiKey.trim()) return;
     try {
-      await axios.post("/api/credentials", {
+      await httpPost("/api/credentials", {
         provider,
         label: label.trim() || `${provider} Key`,
         apiKey: apiKey.trim(),

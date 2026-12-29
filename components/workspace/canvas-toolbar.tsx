@@ -12,6 +12,7 @@ import {
   Minus,
   PenTool,
   Type,
+  StickyNote,
   Eraser,
   Layout,
   Undo2,
@@ -108,6 +109,14 @@ export function CanvasToolbar({
       hoverBg: "hover:bg-blue-500/10 hover:text-blue-500",
     },
     {
+      id: "sticky",
+      label: "Sticky Note (N)",
+      icon: StickyNote,
+      color: "text-yellow-500",
+      activeBg: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 ring-1 ring-yellow-500/40",
+      hoverBg: "hover:bg-yellow-500/10 hover:text-yellow-500",
+    },
+    {
       id: "eraser",
       label: "Eraser (E)",
       icon: Eraser,
@@ -125,11 +134,11 @@ export function CanvasToolbar({
     },
   ];
 
-  // Set active tool using Excalidraw Imperative API
+  // Set active tool using Excalidraw Imperative API (sticky tool handled by custom placement overlay)
   const handleSelect = (toolId: string) => {
     onSelectTool?.(toolId);
     if (excalidrawAPI) {
-      excalidrawAPI.setActiveTool({ type: toolId });
+      excalidrawAPI.setActiveTool({ type: toolId === "sticky" ? "selection" : toolId });
     }
   };
 

@@ -26,7 +26,7 @@ export interface MarkAndSweepReport {
 export class AssetGcRepository {
   // Tenant-scoped sha256 deduplication preventing cross-tenant existence leakage
   async upsertTenantAssets(
-    tenantId: number,
+    tenantId: string,
     boardId: string,
     files: Record<string, { id: string; mimeType: string; dataURL: string }>,
   ): Promise<string[]> {
@@ -191,7 +191,7 @@ export class AssetGcRepository {
 
   // Periodic mark-and-sweep across active refs + retained snapshot manifests with 5-day grace period
   async runMarkAndSweepGC(
-    tenantId?: number,
+    tenantId?: string,
     graceDays = DEFAULT_GC_GRACE_DAYS,
   ): Promise<MarkAndSweepReport> {
     const scopeFilter =

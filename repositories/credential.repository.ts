@@ -1,9 +1,7 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  authUsers,
   userCredentials,
-  type NewUserCredential,
   type UserCredential,
 } from "@/db/schema";
 
@@ -30,19 +28,8 @@ export interface UpdateCredentialRepositoryDTO {
   kmsKeyId?: string;
 }
 
-// Repository handling all database operations for user_credentials with ownership enforcement
+// Repository handling all database operations for user_credentials referencing canonical users.id UUID
 export class CredentialRepository {
-  // Ensure the auth.users parent record exists before foreign key insert
-  async ensureAuthUser(userId: string, email: string): Promise<void> {
-    await db
-      .insert(authUsers)
-      .values({
-        id: userId,
-        email,
-      })
-      .onConflictDoNothing({ target: authUsers.id });
-  }
-
   // Insert a new encrypted credential into user_credentials
   async createCredential(dto: CreateCredentialRepositoryDTO): Promise<UserCredential> {
     const inserted = await db

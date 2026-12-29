@@ -10,7 +10,6 @@ import {
   index,
   integer,
   jsonb,
-  pgSchema,
   pgTable,
   serial,
   text,
@@ -26,7 +25,7 @@ export const bytea = customType<{ data: Buffer; default: false }>({
 });
 
 export const users = pgTable("users", {
-  id: serial("id").primaryKey(),
+  id: uuid("id").defaultRandom().primaryKey(),
   clerkUserId: text("clerk_user_id").unique(),
   name: text("name"),
   email: text("email").notNull().unique(),
@@ -35,10 +34,10 @@ export const users = pgTable("users", {
 });
 
 export const boards = pgTable("boards", {
-  id: serial("id").primaryKey(),
+  id: uuid("id").defaultRandom().primaryKey(),
   boardId: text("board_id").notNull().unique(),
   name: text("name"),
-  userId: integer("user_id").references(() => users.id),
+  userId: uuid("user_id").references(() => users.id),
   createdBy: text("created_by"),
   isStarred: boolean("is_starred").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -62,7 +61,7 @@ export const boardAssets = pgTable(
   "board_assets",
   {
     id: serial("id").primaryKey(),
-    tenantId: integer("tenant_id").references(() => users.id, {
+    tenantId: uuid("tenant_id").references(() => users.id, {
       onDelete: "cascade",
     }),
     boardId: text("board_id").references(() => boards.boardId, {
@@ -139,19 +138,13 @@ export const boardAssetReferences = pgTable(
   ],
 );
 
-export const authSchema = pgSchema("auth");
-export const authUsers = authSchema.table("users", {
-  id: uuid("id").primaryKey(),
-  email: text("email"),
-});
-
 export const userCredentials = pgTable(
   "user_credentials",
   {
     id: uuid("id").defaultRandom().primaryKey(),
     userId: uuid("user_id")
       .notNull()
-      .references(() => authUsers.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "cascade" }),
     provider: text("provider").notNull(),
     label: text("label").notNull(),
     encryptedPayload: bytea("encrypted_payload").notNull(),

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import axios from "axios";
+import { httpDelete, httpPatch } from "@/lib/http/fetch-json";
 import { MoreHorizontal, Star, Edit2, Share2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,7 +46,7 @@ export function BoardActionMenu({
     const nextStarred = !board.isStarred;
     onUpdate({ ...board, isStarred: nextStarred });
     try {
-      await axios.patch("/api/board", {
+      await httpPatch("/api/board", {
         boardId: board.boardId,
         isStarred: nextStarred,
       });
@@ -77,7 +77,7 @@ export function BoardActionMenu({
     onUpdate({ ...board, name: newName.trim() });
     setIsRenameOpen(false);
     try {
-      await axios.patch("/api/board", {
+      await httpPatch("/api/board", {
         boardId: board.boardId,
         name: newName.trim(),
       });
@@ -95,7 +95,7 @@ export function BoardActionMenu({
     setIsDeleteOpen(false);
     onDelete(board.boardId);
     try {
-      await axios.delete(`/api/board?boardId=${board.boardId}`);
+      await httpDelete(`/api/board?boardId=${board.boardId}`);
       toast({ title: "Board deleted successfully" });
     } catch {
       toast({ title: "Failed to delete board", variant: "destructive" });

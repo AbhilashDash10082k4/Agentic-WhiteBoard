@@ -9,6 +9,7 @@ import {
   boards,
   boardData,
   boardAssets,
+  boardSnapshots,
   boardAssetReferences,
   type NewBoard,
   type Board,
@@ -20,7 +21,7 @@ export class BoardRepository {
   // Verify board ownership using stable numeric userId foreign key
   async findBoardOwnedByUser(
     boardId: string,
-    userId: number,
+    userId: string,
   ): Promise<Board | null> {
     const records = await db
       .select()
@@ -61,7 +62,7 @@ export class BoardRepository {
 
   // Find all boards owned by stable userId, ordered by latest canvas edit first
   async findBoardsByUserId(
-    userId: number,
+    userId: string,
     starredOnly = false,
   ): Promise<(Board & { updatedAt?: Date | null })[]> {
     const conditions = starredOnly
@@ -94,7 +95,7 @@ export class BoardRepository {
   async renameBoard(
     boardId: string,
     name: string,
-    userId: number,
+    userId: string,
   ): Promise<Board | null> {
     const updated = await db
       .update(boards)
@@ -108,7 +109,7 @@ export class BoardRepository {
   async toggleStar(
     boardId: string,
     isStarred: boolean,
-    userId: number,
+    userId: string,
   ): Promise<Board | null> {
     const updated = await db
       .update(boards)
@@ -118,17 +119,23 @@ export class BoardRepository {
     return updated[0] ?? null;
   }
 
-  // Delete board and dependent canvas/asset rows enforcing userId ownership
-  async deleteBoard(boardId: string, userId: number): Promise<boolean> {
+  // Atomically delete board and dependent rows in one Neon HTTP batch transaction
+  async deleteBoard(boardId: string, userId: string): Promise<boolean> {
     const owned = await this.findBoardOwnedByUser(boardId, userId);
     if (!owned) return false;
 
-    await db.delete(boardAssets).where(eq(boardAssets.boardId, boardId));
-    await db.delete(boardData).where(eq(boardData.projectId, boardId));
-    const deleted = await db
-      .delete(boards)
-      .where(and(eq(boards.boardId, boardId), eq(boards.userId, userId)))
-      .returning();
+    const [, , , , deleted] = await db.batch([
+      db
+        .delete(boardAssetReferences)
+        .where(eq(boardAssetReferences.boardId, boardId)),
+      db.delete(boardSnapshots).where(eq(boardSnapshots.boardId, boardId)),
+      db.delete(boardAssets).where(eq(boardAssets.boardId, boardId)),
+      db.delete(boardData).where(eq(boardData.projectId, boardId)),
+      db
+        .delete(boards)
+        .where(and(eq(boards.boardId, boardId), eq(boards.userId, userId)))
+        .returning(),
+    ]);
     return deleted.length > 0;
   }
 

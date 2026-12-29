@@ -1,17 +1,13 @@
 /**
  * File: auth.ts
- * Description: Clerk authentication guard, stable Clerk-to-DB user identity resolution, and typed HTTP error classes.
- * Connects to: db/index.ts, db/schema.ts, controllers/board.controller.ts, controllers/credential.controller.ts, app/api/user/route.ts
+ * Description: Clerk authentication guard and canonical public.users UUID resolution for boards, assets, credentials, and encryption.
+ * Connects to: db/index.ts, db/schema.ts, controllers/board.controller.ts, controllers/credential.controller.ts, controllers/ai.controller.ts, app/api/user/route.ts
  */
 
 import { currentUser } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import crypto from "node:crypto";
 import { eq, isNull, and } from "drizzle-orm";
 import { db, users, type User } from "@/db";
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export class ForbiddenError extends Error {
   constructor(message = "Forbidden: you do not own this resource") {
@@ -28,9 +24,8 @@ export class NotFoundError extends Error {
 }
 
 export interface AuthenticatedUser {
-  id: number;
+  id: string;
   clerkUserId: string;
-  userUuid: string;
   email: string;
   name: string;
 }
@@ -38,27 +33,6 @@ export interface AuthenticatedUser {
 export type AuthResult =
   | { user: AuthenticatedUser; errorResponse?: never }
   | { user?: never; errorResponse: NextResponse };
-
-/**
- * Function: getClerkUserUuid
- * Description: Deterministically converts a Clerk user ID into a validated UUID v5 string without altering legacy IDs.
- * Connects to: requireAuthUser
- */
-export function getClerkUserUuid(clerkId: string): string {
-  if (!clerkId?.trim()) {
-    throw new Error("Clerk user ID is required to derive UUID");
-  }
-  // ponytail: keep sha1("clerk:"+id) nibble layout so existing DB auth.users / user_credentials FKs stay valid; swap to uuid package only with migration.
-  const hash = crypto
-    .createHash("sha1")
-    .update(`clerk:${clerkId}`)
-    .digest("hex");
-  const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-  if (!UUID_REGEX.test(uuid)) {
-    throw new Error("Derived invalid UUID format");
-  }
-  return uuid;
-}
 
 /**
  * Function: resolveApplicationUser
@@ -153,7 +127,6 @@ export async function requireAuthUser(): Promise<AuthResult> {
     user: {
       id: dbUser.id,
       clerkUserId: clerkUser.id,
-      userUuid: getClerkUserUuid(clerkUser.id),
       email: userEmail,
       name: displayName,
     },

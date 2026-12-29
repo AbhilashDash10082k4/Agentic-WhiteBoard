@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import axios from "axios";
+import { httpGet } from "@/lib/http/fetch-json";
 import { Loader2 } from "lucide-react";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
@@ -34,8 +34,8 @@ export function WorkspaceView({ boardId }: WorkspaceViewProps) {
   React.useEffect(() => {
     async function loadBoard() {
       try {
-        const res = await axios.get(`/api/board?boardId=${boardId}`);
-        const fetchedName = res.data?.data?.name;
+        const res = await httpGet<{ data?: { name?: string } }>(`/api/board?boardId=${boardId}`);
+        const fetchedName = res?.data?.name;
         if (fetchedName) {
           setBoardName(fetchedName);
         }

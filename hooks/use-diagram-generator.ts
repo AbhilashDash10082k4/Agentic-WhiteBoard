@@ -6,7 +6,7 @@
 
 "use client";
 
-import axios from "axios";
+import { HttpError, httpPost } from "@/lib/http/fetch-json";
 import { createActor } from "xstate";
 import { toast } from "@/hooks/use-toast";
 import { ChatMessage } from "@/components/workspace/ai-chat/ai-chat-types";
@@ -35,8 +35,27 @@ import {
 export type { GenerateDiagramParams };
 
 /**
+ * Function: getApiError
+ * Description: Extracts user-facing API message, error code, and correlation ID from HttpError or generic Error.
+ * Connects to: runDiagramGenerationWorkflow, lib/canvas/diagram-generator-machine.ts
+ */
+export function getApiError(error: unknown): string {
+  if (error instanceof HttpError) {
+    const payload =
+      error.data && typeof error.data === "object"
+        ? (error.data as { message?: string; code?: string; correlationId?: string })
+        : undefined;
+    const msg = payload?.message || error.message || "AI generation failed.";
+    const ref = payload?.correlationId ? `ref:${payload.correlationId.slice(0, 8)}` : undefined;
+    const meta = [payload?.code, ref].filter(Boolean).join(", ");
+    return meta ? `[${meta}] ${msg}` : msg;
+  }
+  return error instanceof Error ? error.message : "Unknown generation error.";
+}
+
+/**
  * Function: runDiagramGenerationWorkflow
- * Description: Executes canvas placeholder placement, backend AI diagram request, Excalidraw conversion, and canvas replacement.
+ * Description: Executes canvas placeholder placement, backend AI diagram request, Excalidraw conversion, and error cleanup.
  * Connects to: useDiagramGenerator, /api/ai/generate
  */
 async function runDiagramGenerationWorkflow(
@@ -49,31 +68,46 @@ async function runDiagramGenerationWorkflow(
   const existing = api.getSceneElementsIncludingDeleted();
   const pos = getRightmostPlacementPosition(existing, 80);
 
-  const placeholderId = `ai-placeholder-${Date.now()}`;
   const placeholderElements = await createAIGenerationPlaceholderElements(
     pos.x,
     pos.y,
     `Generating ${diagramType}`,
   );
+  const placeholderIds = new Set(
+    placeholderElements.map((el: any) => el?.id).filter(Boolean),
+  );
+  const placeholderId = placeholderElements[0]?.id ?? "";
   appendElementsToCanvas(api, placeholderElements);
 
-  const res = await axios.post("/api/ai/generate", {
-    apiKey,
-    credentialId,
-    provider,
-    prompt,
-    diagramType,
-    position: pos,
-  });
+  try {
+    const res = await httpPost<{
+      success?: boolean;
+      message?: string;
+      data?: { elements?: Record<string, unknown>[]; title?: string };
+    }>("/api/ai/generate", {
+      apiKey,
+      credentialId,
+      provider,
+      prompt,
+      diagramType,
+      position: pos,
+    });
 
-  const diagramPayload = res.data?.data;
-  if (!res.data?.success || !diagramPayload?.elements) {
-    throw new Error(res.data?.message || "Failed to generate diagram.");
+    const diagramPayload = res?.data;
+    if (!res?.success || !diagramPayload?.elements) {
+      throw new Error(res?.message || "Failed to generate diagram.");
+    }
+
+    const converted = await convertToElements(diagramPayload.elements);
+    replacePlaceholderWithGeneratedElements(api, placeholderId, converted);
+    return diagramPayload.title || diagramType;
+  } catch (error: unknown) {
+    const current = api.getSceneElementsIncludingDeleted?.() || [];
+    api.updateScene({
+      elements: current.filter((el: any) => !placeholderIds.has(el?.id)),
+    });
+    throw new Error(getApiError(error));
   }
-
-  const converted = await convertToElements(diagramPayload.elements);
-  replacePlaceholderWithGeneratedElements(api, placeholderId, converted);
-  return diagramPayload.title || diagramType;
 }
 
 /**

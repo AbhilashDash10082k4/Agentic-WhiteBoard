@@ -54,7 +54,7 @@ export function splitSqlStatements(sqlText: string): string[] {
 
 /**
  * Function: runMigrations
- * Description: Connects to Neon PostgreSQL, ensures prerequisite auth schema, and applies unapplied SQL migrations safely.
+ * Description: Connects to Neon PostgreSQL, ensures migration log table exists, and applies unapplied SQL migrations safely.
  * Connects to: package.json db:migrate script
  */
 export async function runMigrations(): Promise<void> {
@@ -66,8 +66,7 @@ export async function runMigrations(): Promise<void> {
 
   const sql = neon(databaseUrl);
 
-  console.log("[db:migrate] Ensuring 'auth' schema and migration log exist...");
-  await sql`CREATE SCHEMA IF NOT EXISTS "auth";`;
+  console.log("[db:migrate] Ensuring migration log table exists...");
   await sql`
     CREATE TABLE IF NOT EXISTS "__app_migrations" (
       "filename" text PRIMARY KEY,
